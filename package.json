@@ -1,6 +1,6 @@
 {
   "name": "semalume",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Semalume TypeScript/wasm runtime: sealed artifacts, semantic token streams, themes, serializers",
   "main": "index.js",
   "types": "index.d.ts",
