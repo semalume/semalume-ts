@@ -15,7 +15,7 @@ npm test
 
 ```js
 const fs = require("fs");
-const { Runtime } = require("semalume-ts");
+const { Runtime } = require("semalume");
 
 // Compiled packages are build outputs (`semalume build`).
 const grammar = fs.readFileSync("build/artifacts/languages/json/json.parg.json", "utf8");
