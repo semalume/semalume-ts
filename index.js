@@ -40,6 +40,10 @@ class Runtime {
     return this._wasm.tokenizeJson(input, entry);
   }
 
+  semanticStreamJson(input, entry) {
+    return this._wasm.semanticStreamJson(input, entry);
+  }
+
   tokenize(input, entry) {
     const raw = this.tokenizeJson(input, entry);
     return new TokenStream(JSON.parse(raw), raw);

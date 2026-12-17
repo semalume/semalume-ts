@@ -32,6 +32,7 @@ export interface EmbeddedLanguage {
 export class Runtime {
   constructor(grammarJson: string, classificationJson: string, language?: string, embedded?: EmbeddedLanguage[]);
   tokenizeJson(input: string, entry?: string): string;
+  semanticStreamJson(input: string, entry?: string): string;
   tokenize(input: string, entry?: string): TokenStream;
   renderHtml(input: string, themeJson: string, entry?: string): string;
   renderAnsi(input: string, themeJson: string, vocabularyJson: string, mode: string, entry?: string, profileJson?: string): string;

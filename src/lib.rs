@@ -98,6 +98,24 @@ impl Runtime {
         Ok(stream.canonical_json())
     }
 
+    #[wasm_bindgen(js_name = semanticStreamJson)]
+    pub fn semantic_stream_json(&self, input: &str, entry: Option<String>) -> Result<String, JsValue> {
+        let stream = self
+            .lexicon
+            .tokenize(&self.language, entry.as_deref(), input)
+            .map_err(js_error)?;
+        let loaded = self
+            .lexicon
+            .language(&self.language)
+            .ok_or_else(|| js_error(format!("unknown language: {}", self.language)))?;
+        Ok(semalume::semstream::semantic_stream_canonical_json(
+            &stream,
+            input,
+            &loaded.classification,
+            &loaded.grammar,
+        ))
+    }
+
     #[wasm_bindgen(js_name = renderHtml)]
     pub fn render_html(
         &self,
