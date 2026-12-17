@@ -1,0 +1,21 @@
+{
+  "name": "semalume-ts",
+  "version": "0.1.0",
+  "description": "Semalume TypeScript/wasm runtime: sealed artifacts, semantic token streams, themes, serializers",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "pkg"
+  ],
+  "scripts": {
+    "build:wasm": "cargo build --release --offline --target wasm32-unknown-unknown && wasm-bindgen --target nodejs --out-dir pkg target/wasm32-unknown-unknown/release/semalume_ts.wasm",
+    "test": "node test/runtime.test.cjs"
+  },
+  "license": "BSD-2-Clause",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/semalume/semalume-ts.git"
+  }
+}

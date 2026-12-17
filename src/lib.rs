@@ -1,0 +1,363 @@
+use wasm_bindgen::prelude::*;
+use semalume::format::{
+    apply_edits, format_document, format_on_type, format_range, FormattingModel,
+};
+use semalume::present::{
+    render_docx, render_docx_xml, render_editor_tokens, render_latex, render_pdf,
+    render_presentation_json, StyleContext,
+};
+use semalume::semtokens;
+use semalume::{serialize, AppearanceProfile, Lexicon, PositionEncoding, ThemeArtifact, Vocabulary};
+
+fn load_style(
+    theme_json: &str,
+    vocabulary_json: &str,
+    profile_json: Option<String>,
+) -> Result<(ThemeArtifact, Vocabulary, Option<AppearanceProfile>), JsValue> {
+    let theme = ThemeArtifact::from_json(theme_json).map_err(js_error)?;
+    let vocabulary = Vocabulary::from_json(vocabulary_json).map_err(js_error)?;
+    let profile = profile_json
+        .map(|json| AppearanceProfile::from_json(&json))
+        .transpose()
+        .map_err(js_error)?;
+    Ok((theme, vocabulary, profile))
+}
+
+fn js_error<E: std::fmt::Display>(error: E) -> JsValue {
+    JsValue::from_str(&error.to_string())
+}
+
+fn language_or_default(classification_json: &str, language: Option<String>) -> String {
+    language.unwrap_or_else(|| {
+        serde_json::from_str::<serde_json::Value>(classification_json)
+            .ok()
+            .and_then(|value| {
+                value
+                    .get("language")
+                    .and_then(|item| item.as_str())
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| "language".to_string())
+    })
+}
+
+#[wasm_bindgen]
+pub struct Runtime {
+    lexicon: Lexicon,
+    language: String,
+}
+
+#[wasm_bindgen]
+impl Runtime {
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        grammar_json: &str,
+        classification_json: &str,
+        language: Option<String>,
+        embedded_json: Option<String>,
+    ) -> Result<Runtime, JsValue> {
+        let language = language_or_default(classification_json, language);
+        let mut lexicon = Lexicon::new();
+        lexicon
+            .load_language_from_json(&language, grammar_json, classification_json)
+            .map_err(js_error)?;
+        if let Some(json) = embedded_json {
+            if !json.trim().is_empty() {
+                let entries: Vec<serde_json::Value> =
+                    serde_json::from_str(&json).map_err(js_error)?;
+                for entry in entries {
+                    let lang = entry
+                        .get("language")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default();
+                    let grammar = entry
+                        .get("grammar_json")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default();
+                    let classification = entry
+                        .get("classification_json")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default();
+                    if !lang.is_empty() {
+                        lexicon
+                            .load_language_from_json(lang, grammar, classification)
+                            .map_err(js_error)?;
+                    }
+                }
+            }
+        }
+        Ok(Runtime { lexicon, language })
+    }
+
+    #[wasm_bindgen(js_name = tokenizeJson)]
+    pub fn tokenize_json(&self, input: &str, entry: Option<String>) -> Result<String, JsValue> {
+        let stream = self
+            .lexicon
+            .tokenize(&self.language, entry.as_deref(), input)
+            .map_err(js_error)?;
+        Ok(stream.canonical_json())
+    }
+
+    #[wasm_bindgen(js_name = renderHtml)]
+    pub fn render_html(
+        &self,
+        input: &str,
+        theme_json: &str,
+        entry: Option<String>,
+    ) -> Result<String, JsValue> {
+        let theme = ThemeArtifact::from_json(theme_json).map_err(js_error)?;
+        let stream = self
+            .lexicon
+            .tokenize(&self.language, entry.as_deref(), input)
+            .map_err(js_error)?;
+        Ok(serialize::render_html(&stream, input, &theme))
+    }
+
+    #[wasm_bindgen(js_name = presentJson)]
+    pub fn present_json(
+        &self,
+        input: &str,
+        theme_json: &str,
+        vocabulary_json: &str,
+        profile_json: Option<String>,
+        entry: Option<String>,
+    ) -> Result<String, JsValue> {
+        let (theme, vocabulary, profile) = load_style(theme_json, vocabulary_json, profile_json)?;
+        let stream = self
+            .lexicon
+            .tokenize(&self.language, entry.as_deref(), input)
+            .map_err(js_error)?;
+        let context = StyleContext {
+            theme: &theme,
+            vocabulary: &vocabulary,
+            profile: profile.as_ref(),
+        };
+        Ok(render_presentation_json(&stream, input, &context))
+    }
+
+    #[wasm_bindgen(js_name = renderLatex)]
+    pub fn render_latex(
+        &self,
+        input: &str,
+        theme_json: &str,
+        vocabulary_json: &str,
+        profile_json: Option<String>,
+        entry: Option<String>,
+    ) -> Result<String, JsValue> {
+        let (theme, vocabulary, profile) = load_style(theme_json, vocabulary_json, profile_json)?;
+        let stream = self
+            .lexicon
+            .tokenize(&self.language, entry.as_deref(), input)
+            .map_err(js_error)?;
+        let context = StyleContext {
+            theme: &theme,
+            vocabulary: &vocabulary,
+            profile: profile.as_ref(),
+        };
+        Ok(render_latex(&stream, input, &context))
+    }
+
+    #[wasm_bindgen(js_name = renderPdf)]
+    pub fn render_pdf(
+        &self,
+        input: &str,
+        theme_json: &str,
+        vocabulary_json: &str,
+        profile_json: Option<String>,
+        entry: Option<String>,
+    ) -> Result<Vec<u8>, JsValue> {
+        let (theme, vocabulary, profile) = load_style(theme_json, vocabulary_json, profile_json)?;
+        let stream = self
+            .lexicon
+            .tokenize(&self.language, entry.as_deref(), input)
+            .map_err(js_error)?;
+        let context = StyleContext {
+            theme: &theme,
+            vocabulary: &vocabulary,
+            profile: profile.as_ref(),
+        };
+        Ok(render_pdf(&stream, input, &context))
+    }
+
+    #[wasm_bindgen(js_name = renderDocx)]
+    pub fn render_docx(
+        &self,
+        input: &str,
+        theme_json: &str,
+        vocabulary_json: &str,
+        profile_json: Option<String>,
+        entry: Option<String>,
+    ) -> Result<Vec<u8>, JsValue> {
+        let (theme, vocabulary, profile) = load_style(theme_json, vocabulary_json, profile_json)?;
+        let stream = self
+            .lexicon
+            .tokenize(&self.language, entry.as_deref(), input)
+            .map_err(js_error)?;
+        let context = StyleContext {
+            theme: &theme,
+            vocabulary: &vocabulary,
+            profile: profile.as_ref(),
+        };
+        Ok(render_docx(&stream, input, &context))
+    }
+
+    #[wasm_bindgen(js_name = renderDocxXml)]
+    pub fn render_docx_xml(
+        &self,
+        input: &str,
+        theme_json: &str,
+        vocabulary_json: &str,
+        profile_json: Option<String>,
+        entry: Option<String>,
+    ) -> Result<String, JsValue> {
+        let (theme, vocabulary, profile) = load_style(theme_json, vocabulary_json, profile_json)?;
+        let stream = self
+            .lexicon
+            .tokenize(&self.language, entry.as_deref(), input)
+            .map_err(js_error)?;
+        let context = StyleContext {
+            theme: &theme,
+            vocabulary: &vocabulary,
+            profile: profile.as_ref(),
+        };
+        Ok(render_docx_xml(&stream, input, &context))
+    }
+
+    #[wasm_bindgen(js_name = semanticTokensJson)]
+    pub fn semantic_tokens_json(
+        &self,
+        input: &str,
+        encoding: String,
+        entry: Option<String>,
+    ) -> Result<String, JsValue> {
+        let encoding = PositionEncoding::parse(&encoding)
+            .ok_or_else(|| JsValue::from_str(&format!("unsupported encoding: {encoding}")))?;
+        let stream = self
+            .lexicon
+            .tokenize(&self.language, entry.as_deref(), input)
+            .map_err(js_error)?;
+        let data = semtokens::encode_full(&stream.tokens, input, encoding);
+        let value = serde_json::json!({
+            "kind": "semalume.semantic-tokens",
+            "encoding": encoding.name(),
+            "resultId": semtokens::result_id(&semalume::cst::text_hash(input), encoding),
+            "legend": {
+                "tokenTypes": semtokens::TOKEN_TYPES,
+                "tokenModifiers": semtokens::TOKEN_MODIFIERS,
+            },
+            "data": data,
+        });
+        Ok(value.to_string())
+    }
+
+    #[wasm_bindgen(js_name = editorTokensJson)]
+    pub fn editor_tokens_json(
+        &self,
+        input: &str,
+        encoding: String,
+        entry: Option<String>,
+    ) -> Result<String, JsValue> {
+        let encoding = PositionEncoding::parse(&encoding)
+            .ok_or_else(|| JsValue::from_str(&format!("unsupported encoding: {encoding}")))?;
+        let stream = self
+            .lexicon
+            .tokenize(&self.language, entry.as_deref(), input)
+            .map_err(js_error)?;
+        Ok(render_editor_tokens(&stream, input, encoding).to_string())
+    }
+
+    #[wasm_bindgen(js_name = formatJson)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn format_json(
+        &self,
+        input: &str,
+        model_json: Option<String>,
+        mode: String,
+        start: Option<u32>,
+        end: Option<u32>,
+        offset: Option<u32>,
+        typed: Option<String>,
+        entry: Option<String>,
+    ) -> Result<String, JsValue> {
+        let model = match model_json {
+            Some(json) => FormattingModel::from_json(&json).map_err(|error| JsValue::from_str(&error))?,
+            None => FormattingModel::generic(&self.language),
+        };
+        let stream = self
+            .lexicon
+            .tokenize(&self.language, entry.as_deref(), input)
+            .map_err(js_error)?;
+        let edits = match mode.as_str() {
+            "range" => format_range(
+                &stream,
+                input,
+                &model,
+                start.unwrap_or(0) as usize,
+                end.unwrap_or(input.len() as u32) as usize,
+            ),
+            "on-type" => format_on_type(
+                &stream,
+                input,
+                &model,
+                offset.unwrap_or(0) as usize,
+                typed.as_deref().unwrap_or(""),
+            ),
+            _ => format_document(&stream, input, &model),
+        }
+        .map_err(|error| JsValue::from_str(&error))?;
+        let formatted = apply_edits(input, &edits);
+        let value = serde_json::json!({
+            "kind": "semalume.format-edits",
+            "language": self.language,
+            "mode": mode,
+            "edits": edits,
+            "formatted": formatted,
+        });
+        Ok(value.to_string())
+    }
+
+    #[wasm_bindgen(js_name = renderAnsi)]
+    pub fn render_ansi(
+        &self,
+        input: &str,
+        theme_json: &str,
+        vocabulary_json: &str,
+        mode: &str,
+        entry: Option<String>,
+        profile_json: Option<String>,
+    ) -> Result<String, JsValue> {
+        let theme = ThemeArtifact::from_json(theme_json).map_err(js_error)?;
+        let vocabulary = Vocabulary::from_json(vocabulary_json).map_err(js_error)?;
+        let profile = profile_json
+            .map(|json| AppearanceProfile::from_json(&json))
+            .transpose()
+            .map_err(js_error)?;
+        let stream = self
+            .lexicon
+            .tokenize(&self.language, entry.as_deref(), input)
+            .map_err(js_error)?;
+        Ok(serialize::render_ansi(
+            &stream,
+            input,
+            &theme,
+            mode,
+            &vocabulary,
+            profile.as_ref(),
+        ))
+    }
+}
+
+#[wasm_bindgen(js_name = renderCss)]
+pub fn render_css(
+    theme_json: &str,
+    vocabulary_json: &str,
+    profile_json: Option<String>,
+) -> Result<String, JsValue> {
+    let theme = ThemeArtifact::from_json(theme_json).map_err(js_error)?;
+    let vocabulary = Vocabulary::from_json(vocabulary_json).map_err(js_error)?;
+    let profile = profile_json
+        .map(|json| AppearanceProfile::from_json(&json))
+        .transpose()
+        .map_err(js_error)?;
+    Ok(serialize::render_css(&theme, &vocabulary, profile.as_ref()))
+}
