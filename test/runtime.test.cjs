@@ -39,4 +39,24 @@ if (runtime.renderDocx('{"a": 1}', theme, vocabulary)[0] !== 0x50) throw new Err
 if (!runtime.renderDocxXml('{"a": 1}', theme, vocabulary).includes('<w:document')) throw new Error('docx xml');
 const formatted = JSON.parse(runtime.formatJson('{"a":1}'));
 if (formatted.formatted !== '{"a": 1}\n') throw new Error('format');
+for (const language of ['markdown', 'adoc']) {
+  const fixture = JSON.parse(read(`grammars/formatting/corpus/${language}.json`));
+  const blockGrammar = read(`build/artifacts/languages/${language}/${language}.parg.json`);
+  const blockClassification = read(`build/artifacts/languages/${language}/${language}.smls.json`);
+  const blockModel = read(`build/artifacts/formatting/${language}.smlf.json`);
+  const blockRuntime = new Runtime(blockGrammar, blockClassification);
+  for (const c of fixture.document_cases) {
+    const result = JSON.parse(blockRuntime.formatJson(c.input, blockModel));
+    if (result.formatted !== c.formatted) throw new Error(`${language} document ${c.name}`);
+    if (result.formatted !== c.input && result.edits.length !== 1) throw new Error(`${language} document edits ${c.name}`);
+  }
+  for (const c of fixture.range_cases) {
+    const result = JSON.parse(blockRuntime.formatJson(c.input, blockModel, 'range', c.start, c.end));
+    if (result.formatted !== c.formatted) throw new Error(`${language} range ${c.name}`);
+  }
+  for (const c of fixture.on_type_cases) {
+    const result = JSON.parse(blockRuntime.formatJson(c.input, blockModel, 'on-type', undefined, undefined, c.offset, c.typed));
+    if (result.formatted !== c.formatted) throw new Error(`${language} on-type ${c.name}`);
+  }
+}
 console.log('ts runtime ok');
