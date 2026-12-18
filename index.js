@@ -94,4 +94,21 @@ class Runtime {
   }
 }
 
-module.exports = { Runtime, Token, TokenStream };
+const canonical = require('./canonical.js');
+const cache = require('./cache.js');
+const bundle = require('./bundle.js');
+const worker = require('./worker.js');
+const editor = require('./editor.js');
+const version = require('./version.js');
+
+module.exports = {
+  Runtime,
+  Token,
+  TokenStream,
+  ...canonical,
+  ...cache,
+  ...bundle,
+  ...worker,
+  ...editor,
+  ...version,
+};
