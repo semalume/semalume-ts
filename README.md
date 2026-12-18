@@ -40,3 +40,127 @@ Runtime methods: `tokenize`, `tokenizeJson`, `renderHtml`, `renderAnsi`, `presen
 `semanticTokensJson(input, encoding)`, `editorTokensJson(input, encoding)`,
 `formatJson(input, modelJson, mode, start, end, offset, typed, entry)`; static `renderCss`.
 Legend and encodings: UTF-8 / UTF-16 / UTF-32 semantic tokens.
+
+## Bundles: browser and online editor runtime
+
+`BundleLoader` loads a `semalume.bundle` manifest, resolves a language by id or alias
+(including its embedded closure), verifies every artifact (exact-byte `file_sha256`,
+content-addressed URL digest, canonical artifact checksums, vocabulary version/digest,
+`runtime_compat`, schema major, embedded closure completeness), and constructs a
+`Runtime`. It works with fetch + Web Crypto in the browser and with `file:` URLs,
+`node:crypto`, preloaded data, and injectable storage in Node. No network access happens
+unless a URL loader or an explicit `fetch` is used.
+
+```js
+const { BundleLoader, createBrowserStorage } = require("semalume");
+
+// Browser: versioned cache in IndexedDB (Cache Storage / localStorage fallback).
+const storage = createBrowserStorage();
+const bundle = await BundleLoader.fromUrl(
+  "https://www.semalume.org/data/bundles/1.0.0/semalume.bundle.json",
+  { runtimeVersion: "0.1.4", storage }
+);
+const handle = await bundle.loadLanguage("json"); // id or alias; embedded closure loaded
+const stream = handle.runtime.tokenize('{"a": 1}');
+```
+
+Preloaded / offline bundles need no fetch:
+
+```js
+const bundle = await BundleLoader.fromPreloaded({
+  manifest, // semalume.bundle object or JSON text
+  files: {  // paths relative to the bundle root (entry.files + vocabulary.path)
+    "vocabulary.json": vocabularyText,
+    "languages/json/json.package.json": packageText,
+    "languages/json/json.parg.json": grammarText,
+    "languages/json/json.smls.json": semanticsText,
+  },
+});
+const handle = await bundle.loadLanguage("json");
+```
+
+In Node a bundle can also be read from a file URL, a manifest path, or a directory:
+`BundleLoader.fromUrl(pathToFileURL(manifestPath).href)`,
+`BundleLoader.fromPath(manifestPath)`, or `BundleLoader.fromDirectory(dir)`. Pass
+`storage: new FileStorage(dir)` for a persistent
+filesystem cache; the default is an in-memory store. Cache keys include the bundle
+identity (`bundle_version` + manifest `checksum`): a new bundle version or checksum
+discards the previous bundle's entries, and cached bytes are reverified on every load.
+
+Errors are typed (`MissingArtifactError`, `ChecksumError`, `CompatibilityError`,
+`ValidationError`, all `SemalumeError`): missing artifacts name the id/version and suggest
+`semalume data install <id>`, compatibility failures name both versions
+(runtime vs `runtime_compat`, bundle `vocabulary_version` vs vocabulary/semantics
+documents, artifact `schema_version` vs supported major).
+
+## Web Worker API
+
+`worker.js` is both a Worker entry (it auto-installs the handler on `self.onmessage` when
+loaded in a dedicated Worker global scope) and an importable handler module.
+`createWorkerHandler()` can be driven directly in Node tests. Requests are
+`{ id, op, ... }` and replies are `{ id, ok, result | error }`. Operations: `init`
+(flat `{ grammarJson, classificationJson, language, embedded }` or `{ language, bundle:
+{ manifest, files } }`), `tokenize` (`format`: `semantic-tokens` default, `editor-tokens`,
+`tokens`, `stream`, `html`), `format`, `setLanguage` (bundle-backed workers), `info`, `ping`.
+
+Main-thread client with debounced live editing:
+
+```js
+const { WorkerClient } = require("semalume");
+
+const client = new WorkerClient(worker); // or WorkerClient.fromHandler(handler) in tests
+await client.init({ language: "json", bundle: preloadedBundle });
+const tokens = await client.tokenize('{"a": 1}'); // parsed semanticTokensJson payload
+const live = client.createLiveTokenizer({
+  waitMs: 100,
+  onTokens: (result) => applySemanticTokens(result),
+});
+live.update(editorText, { entry: "main" }); // debounced; stale responses dropped
+```
+
+The handler performs no implicit network access; bundle fetching is explicit through the
+loader configuration passed to the main thread or worker.
+
+## Editor adapters
+
+Plain-data adapters for CodeMirror 6 and Monaco (no new npm dependencies):
+
+```js
+const {
+  toCodeMirrorRanges,
+  formatEditsToCodeMirror,
+  toMonacoSemanticTokens,
+  toMonacoLegend,
+  formatEditsToMonaco,
+  htmlToTokenSegments,
+  createLanguagePicker,
+} = require("semalume");
+
+// CodeMirror 6: ranges are { from, to, className, classNames, type, modifiers, ... }
+// in UTF-16 offsets; feed them to Decoration.mark({ class: range.className }).
+const ranges = toCodeMirrorRanges(runtime.semanticTokensJson(text), { input: text });
+const { changes } = formatEditsToCodeMirror(runtime.formatJson(text), text);
+// view.dispatch({ changes }); changes are [{ from, to, insert }]
+
+// Monaco: semantic token data/legend for a DocumentSemanticTokensProvider
+const monacoTokens = toMonacoSemanticTokens(runtime.editorTokensJson(text, "utf-16"));
+// { legend: { tokenTypes, tokenModifiers }, data: Uint32Array, resultId }
+const { edits } = formatEditsToMonaco(runtime.formatJson(text), text);
+// edits are [{ range: { startLineNumber, startColumn, endLineNumber, endColumn }, text }]
+
+// renderHtml -> offset-annotated segments (UTF-16 offsets, decoded text/classes)
+const segments = htmlToTokenSegments(runtime.renderHtml(text, themeJson));
+
+// Language picker from a bundle/loader manifest (+ aliases from package metadata)
+const described = await bundle.describeLanguages();
+const picker = createLanguagePicker(bundle, {
+  metadata: Object.fromEntries(described.map((l) => [l.id, { title: l.title, aliases: l.aliases }])),
+});
+picker.options; // [{ value: "json", label: "JSON" }, ...]
+picker.resolve("rb"); // resolved language id or null
+```
+
+Adapter notes: `toCodeMirrorRanges` requires `options.input`; it converts UTF-8/UTF-32
+semantic token positions to UTF-16 offsets. `formatJson` edits use UTF-8 byte offsets;
+pass the input text to convert them to CodeMirror UTF-16 offsets or Monaco 1-based
+line/column ranges.
