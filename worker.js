@@ -22,6 +22,7 @@ const {
   CompatibilityError,
   ValidationError,
 } = require('./bundle.js');
+const { RegisterLoader } = require('./register.js');
 
 const ERROR_CLASSES = {
   SemalumeError,
@@ -97,7 +98,11 @@ function artifactInfoFromHandle(handle, loader) {
     source_hash: handle.checksums.source_hash,
     embedded: [...handle.embedded],
     bundle_version: loader ? loader.manifest.bundle_version : null,
-    vocabulary_version: loader ? loader.manifest.vocabulary_version : null,
+    vocabulary_version: loader
+      ? loader.manifest.vocabulary_version
+      : handle.vocabulary && handle.vocabulary.version
+        ? handle.vocabulary.version
+        : null,
   };
 }
 
@@ -107,6 +112,8 @@ function createWorkerHandler(options = {}) {
   let language = null;
   let currentHandle = null;
   let loader = null;
+  let register = null;
+  let registerKey = null;
   let artifactInfo = null;
   let runtimeVersion = options.runtimeVersion || RUNTIME_VERSION;
 
@@ -116,7 +123,12 @@ function createWorkerHandler(options = {}) {
       runtimeVersion,
       initialized: runtime !== null,
       bundle_version: loader ? loader.manifest.bundle_version : null,
-      vocabulary_version: loader ? loader.manifest.vocabulary_version : null,
+      vocabulary_version: loader
+        ? loader.manifest.vocabulary_version
+        : artifactInfo
+          ? artifactInfo.vocabulary_version || null
+          : null,
+      register_key: registerKey,
       artifact: artifactInfo,
     };
   }
@@ -133,6 +145,44 @@ function createWorkerHandler(options = {}) {
   async function initialize(config = {}) {
     if (!config || typeof config !== 'object') {
       throw new ValidationError('init requires a config object');
+    }
+    if (config.register || config.registerUrl || config.registerDocument) {
+      const registerOptions = {
+        runtimeVersion: config.runtimeVersion || options.runtimeVersion,
+        fetch: config.fetch,
+        offline: config.offline,
+        storage: config.storage,
+        baseUrl: config.baseUrl,
+      };
+      let nextRegister;
+      if (
+        config.register &&
+        typeof config.register === 'object' &&
+        typeof config.register.loadGrammar === 'function'
+      ) {
+        nextRegister = config.register;
+      } else if (
+        config.registerUrl ||
+        (typeof config.register === 'string' && !config.register.trim().startsWith('{'))
+      ) {
+        nextRegister = await RegisterLoader.fromUrl(config.registerUrl || config.register, registerOptions);
+      } else {
+        const document =
+          config.registerDocument !== undefined ? config.registerDocument : config.register;
+        nextRegister = await RegisterLoader.fromPreloaded(document, registerOptions);
+      }
+      const key = config.grammarKey || config.language || config.id || null;
+      if (!key) throw new ValidationError('register init requires grammarKey or language');
+      const nextHandle = await nextRegister.loadGrammar(key);
+      runtime = nextHandle.runtime;
+      language = nextHandle.id;
+      currentHandle = nextHandle;
+      register = nextRegister;
+      registerKey = key;
+      loader = null;
+      artifactInfo = artifactInfoFromHandle(nextHandle, null);
+      runtimeVersion = nextRegister.runtimeVersion || RUNTIME_VERSION;
+      return info();
     }
     if (config.bundle) {
       let nextLoader;
@@ -199,10 +249,20 @@ function createWorkerHandler(options = {}) {
   }
 
   async function setLanguage(nextToken) {
+    if (register) {
+      const nextHandle = await register.loadGrammar(nextToken);
+      runtime = nextHandle.runtime;
+      language = nextHandle.id;
+      currentHandle = nextHandle;
+      registerKey = nextToken;
+      artifactInfo = artifactInfoFromHandle(nextHandle, null);
+      return info();
+    }
     if (!loader) {
-      throw new SemalumeError('setLanguage requires a worker initialized with a preloaded bundle', {
-        code: 'no_bundle',
-      });
+      throw new SemalumeError(
+        'setLanguage requires a worker initialized with a preloaded bundle or a register',
+        { code: 'no_bundle' }
+      );
     }
     const nextHandle = await loader.loadLanguage(nextToken);
     runtime = nextHandle.runtime;
@@ -256,6 +316,12 @@ function createWorkerHandler(options = {}) {
       const rt = requireRuntime();
       const input = message.input !== undefined ? String(message.input) : '';
       return JSON.parse(rt.editorTokensJson(input, message.encoding || 'utf-16', message.entry));
+    }
+    if (op === 'diagnostics') {
+      const rt = requireRuntime();
+      const input = message.input !== undefined ? String(message.input) : '';
+      const payload = JSON.parse(rt.tokenizeJson(input, message.entry));
+      return payload.diagnostics || [];
     }
     if (op === 'format') {
       const rt = requireRuntime();
@@ -418,6 +484,10 @@ class WorkerClient {
 
   tokenize(input, options = {}) {
     return this.request({ op: 'tokenize', input, ...options });
+  }
+
+  diagnostics(input, options = {}) {
+    return this.request({ op: 'diagnostics', input, ...options });
   }
 
   semanticTokens(input, options = {}) {

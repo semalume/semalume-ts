@@ -184,9 +184,16 @@ for direct use. Errors are the same typed `SemalumeError` subclasses.
 loaded in a dedicated Worker global scope) and an importable handler module.
 `createWorkerHandler()` can be driven directly in Node tests. Requests are
 `{ id, op, ... }` and replies are `{ id, ok, result | error }`. Operations: `init`
-(flat `{ grammarJson, classificationJson, language, embedded }` or `{ language, bundle:
-{ manifest, files } }`), `tokenize` (`format`: `semantic-tokens` default, `editor-tokens`,
-`tokens`, `stream`, `html`), `format`, `setLanguage` (bundle-backed workers), `info`, `ping`.
+(flat `{ grammarJson, classificationJson, language, embedded }`, `{ language, bundle:
+{ manifest, files } }`, or a register: `{ register: RegisterLoader, language: key }`,
+`{ registerUrl, grammarKey, fetch, storage }`, `{ registerDocument, baseUrl, fetch,
+grammarKey }`), `tokenize` (`format`: `semantic-tokens` default, `editor-tokens`,
+`tokens`, `stream`, `html`), `diagnostics`, `format`, `setLanguage` (bundle-backed or
+register-backed workers; with a register the token is a register key), `info`, `ping`.
+
+`WorkerClient.diagnostics(input)` returns the stream diagnostics array (for example
+`parse-recovery` on malformed input) for an editor's diagnostics provider. `info()` reports
+`register_key` for register-backed workers and `vocabulary_version` in all modes.
 
 Main-thread client with debounced live editing:
 
@@ -249,3 +256,13 @@ Adapter notes: `toCodeMirrorRanges` requires `options.input`; it converts UTF-8/
 semantic token positions to UTF-16 offsets. `formatJson` edits use UTF-8 byte offsets;
 pass the input text to convert them to CodeMirror UTF-16 offsets or Monaco 1-based
 line/column ranges.
+
+## Editor integration
+
+`test/integration.test.cjs` is the end-to-end harness for the Metanorma online editor
+pattern: a `RegisterLoader` over a versioned bundle feeds a worker through `WorkerClient`;
+the flow covers lazy register load, worker `init` with a register key, semantic tokens,
+diagnostics, formatting with the register-loaded formatting model, HTML theme rendering
+with the register-loaded theme, `setLanguage` by register key, and cache reuse across
+editor sessions sharing one storage. Run it with `npm test` or
+`node test/integration.test.cjs`.

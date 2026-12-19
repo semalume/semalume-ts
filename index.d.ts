@@ -357,6 +357,7 @@ export function defaultFetch(url: string): Promise<unknown>;
 // Worker handler and main-thread client
 export interface WorkerInitConfig {
   language?: string;
+  grammarKey?: string;
   grammarJson?: string;
   grammar?: string;
   classificationJson?: string;
@@ -364,6 +365,10 @@ export interface WorkerInitConfig {
   semantics?: string;
   embedded?: Array<{ language: string; grammarJson: string; classificationJson: string }> | Array<Record<string, string>>;
   bundle?: PreloadedBundle | BundleLoader;
+  register?: RegisterLoader | RegisterDocument | string;
+  registerUrl?: string;
+  registerDocument?: RegisterDocument | string;
+  baseUrl?: string;
   runtimeVersion?: string;
   fetch?: (url: string) => Promise<unknown>;
   offline?: boolean;
@@ -411,6 +416,7 @@ export class WorkerClient {
   request(message: WorkerRequest): Promise<unknown>;
   init(config: WorkerInitConfig): Promise<Record<string, unknown>>;
   tokenize(input: string, options?: Record<string, unknown>): Promise<Record<string, unknown>>;
+  diagnostics(input: string, options?: Record<string, unknown>): Promise<Array<Record<string, unknown>>>;
   semanticTokens(input: string, options?: Record<string, unknown>): Promise<Record<string, unknown>>;
   editorTokens(input: string, options?: Record<string, unknown>): Promise<Record<string, unknown>>;
   format(input: string, options?: Record<string, unknown>): Promise<Record<string, unknown>>;
