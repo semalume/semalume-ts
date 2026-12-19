@@ -97,6 +97,8 @@ class Runtime {
 const canonical = require('./canonical.js');
 const cache = require('./cache.js');
 const bundle = require('./bundle.js');
+const registry = require('./registry.js');
+const register = require('./register.js');
 const worker = require('./worker.js');
 const editor = require('./editor.js');
 const version = require('./version.js');
@@ -108,6 +110,8 @@ module.exports = {
   ...canonical,
   ...cache,
   ...bundle,
+  ...registry,
+  ...register,
   ...worker,
   ...editor,
   ...version,

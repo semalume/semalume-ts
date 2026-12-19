@@ -104,8 +104,10 @@ export function createBrowserStorage(options?: { dbName?: string; storeName?: st
 export function createDefaultStorage(options?: { dbName?: string; storeName?: string; cacheName?: string }): BundleStorage;
 export function bundleNamespace(bundleVersion: string, checksum: string): string;
 export class VersionedCache {
-  constructor(storage: BundleStorage, identity: { bundle_version: string; checksum: string });
+  constructor(storage: BundleStorage, identity: { bundle_version: string; checksum: string }, options?: { scope?: string });
   namespace: string;
+  scope: string | null;
+  activeKey: string;
   prepare(): Promise<{ invalidated: string[]; previousNamespace: string | null; namespace: string }>;
   get(subkey: string): Promise<string | null>;
   set(subkey: string, value: string): Promise<void>;
@@ -155,6 +157,7 @@ export interface BundleLoadOptions {
   supportedSchemaMajors?: number[];
   files?: unknown;
   manifestUrl?: string;
+  cacheScope?: string;
 }
 export interface LoadedVocabulary {
   parsed: Record<string, unknown>;
@@ -194,26 +197,158 @@ export interface DescribedLanguage {
   grammar_checksum: string;
   source_hash: string;
 }
-export class BundleLoader {
-  constructor(options?: Record<string, unknown>);
-  static fromUrl(manifestUrl: string, options?: BundleLoadOptions): Promise<BundleLoader>;
-  static fromPreloaded(preloaded: PreloadedBundle, options?: BundleLoadOptions): Promise<BundleLoader>;
-  static fromDirectory(directory: string, options?: BundleLoadOptions): Promise<BundleLoader>;
-  static fromPath(manifestPath: string, options?: BundleLoadOptions): Promise<BundleLoader>;
-  manifest: BundleManifest;
+export interface LoadedThemeHandle {
+  kind: 'theme';
+  id: string;
+  version: string;
+  entry: ArtifactRef;
+  text: string;
+  parsed: Record<string, unknown>;
+  checksum: string;
+  source: string;
+}
+export interface LoadedFormattingHandle {
+  kind: 'formatting';
+  id: string;
+  version: string;
+  entry: ArtifactRef;
+  text: string;
+  parsed: Record<string, unknown>;
+  checksum: string;
+  source: string;
+}
+export interface VersionedLoadOptions {
+  version?: string;
+}
+export class ArtifactLoader {
+  manifest: unknown;
   runtimeVersion: string;
+  cacheScope: string | null;
+  sourceKind: string;
+  readonly sourceLabel: string;
   readonly bundleVersion: string;
   readonly checksum: string;
   readonly storage: BundleStorage | null;
   resolveLanguageId(token: string): Promise<string>;
   resolveLanguage(token: string): Promise<string>;
+  resolveId(kind: 'language' | 'theme' | 'formatting', token: string): Promise<string>;
   loadVocabulary(): Promise<LoadedVocabulary>;
-  loadLanguage(token: string): Promise<BundleLanguageHandle>;
+  loadLanguage(token: string, options?: VersionedLoadOptions): Promise<BundleLanguageHandle>;
+  loadTheme(token: string, options?: VersionedLoadOptions): Promise<LoadedThemeHandle>;
+  loadFormatting(token: string, options?: VersionedLoadOptions): Promise<LoadedFormattingHandle>;
   describeLanguages(): Promise<DescribedLanguage[]>;
   entries(): ArtifactRef[];
 }
+export class BundleLoader extends ArtifactLoader {
+  manifest: BundleManifest;
+  constructor(options?: Record<string, unknown>);
+  static fromUrl(manifestUrl: string, options?: BundleLoadOptions): Promise<BundleLoader>;
+  static fromPreloaded(preloaded: PreloadedBundle, options?: BundleLoadOptions): Promise<BundleLoader>;
+  static fromDirectory(directory: string, options?: BundleLoadOptions): Promise<BundleLoader>;
+  static fromPath(manifestPath: string, options?: BundleLoadOptions): Promise<BundleLoader>;
+}
+export interface RegistryIndex {
+  kind: 'semalume.registry';
+  schema_version: string;
+  registry_version: string;
+  vocabulary_version: string;
+  bundles: Array<Record<string, unknown>>;
+  artifacts: ArtifactRef[];
+  vocabulary: { version: string; url: string; sha256: string };
+  licenses?: Record<string, number>;
+  provenance?: Array<Record<string, unknown>>;
+  signature?: Record<string, unknown>;
+  mirrors?: string[];
+}
+export interface RegistryLoadOptions extends BundleLoadOptions {
+  mirrors?: string[];
+  indexUrl?: string;
+}
+export interface RegistryManifest {
+  kind: 'semalume.registry';
+  schema_version: string;
+  bundle_version: string;
+  vocabulary_version: string;
+  vocabulary: { path: string; sha256: string };
+  entries: ArtifactRef[];
+  checksum: string;
+}
+export class RegistryLoader extends ArtifactLoader {
+  manifest: RegistryManifest;
+  mirrors: string[];
+  static fromUrl(indexUrl: string, options?: RegistryLoadOptions): Promise<RegistryLoader>;
+  static fromPreloaded(preloaded: RegistryIndex | { registry: RegistryIndex } | string | Uint8Array, options?: RegistryLoadOptions): Promise<RegistryLoader>;
+}
+export function mirrorIndexUrl(mirror: string): string;
+
+export type RegisterSource =
+  | { kind: 'bundle'; manifest: string; base_url?: string }
+  | { kind: 'registry'; index: string; mirrors?: string[] };
+export interface RegisterBindingObject {
+  id?: string;
+  version?: string;
+  source?: string | RegisterSource;
+}
+export type RegisterBinding = string | RegisterBindingObject;
+export interface RegisterDocument {
+  kind: 'semalume.register';
+  schema_version: string;
+  id?: string;
+  title?: string;
+  description?: string;
+  checksum?: string;
+  default_source?: string;
+  sources?: Record<string, RegisterSource>;
+  grammars?: Record<string, RegisterBinding>;
+  themes?: Record<string, RegisterBinding>;
+  formatting?: Record<string, RegisterBinding>;
+}
+export interface RegisterLoadOptions {
+  runtimeVersion?: string;
+  storage?: BundleStorage;
+  fetch?: (url: string) => Promise<unknown>;
+  offline?: boolean;
+  baseUrl?: string;
+  supportedSchemaMajors?: number[];
+  location?: string;
+}
+export interface RegisterDescription {
+  id: string | null;
+  title: string | null;
+  description: string | null;
+  location: string | null;
+  default_source: string | null;
+  sources: Array<{ name: string; kind: 'bundle' | 'registry' }>;
+  grammars: Record<string, { id: string; version: string | null; source: string }>;
+  themes: Record<string, { id: string; version: string | null; source: string }>;
+  formatting: Record<string, { id: string; version: string | null; source: string }>;
+}
+export class RegisterLoader {
+  constructor(register: RegisterDocument, options?: RegisterLoadOptions);
+  static fromUrl(location: string, options?: RegisterLoadOptions): Promise<RegisterLoader>;
+  static fromPath(filePath: string, options?: RegisterLoadOptions): Promise<RegisterLoader>;
+  static fromPreloaded(
+    preloaded: RegisterDocument | { register: RegisterDocument } | string | Uint8Array,
+    options?: RegisterLoadOptions
+  ): Promise<RegisterLoader>;
+  register: RegisterDocument;
+  locationUrl: string | null;
+  has(kind: 'grammar' | 'language' | 'theme' | 'formatting', key: string): boolean;
+  loadGrammar(key: string): Promise<BundleLanguageHandle>;
+  loadLanguage(key: string): Promise<BundleLanguageHandle>;
+  loadTheme(key: string): Promise<LoadedThemeHandle>;
+  loadFormatting(key: string): Promise<LoadedFormattingHandle>;
+  describe(): RegisterDescription;
+}
+export function validateRegister(value: unknown, options?: { supportedSchemaMajors?: number[] }): RegisterDocument;
+export const REGISTER_KIND: string;
+
 export function parseVersionString(version: string, label?: string): { major: number; minor: number; patch: number; raw: string };
 export function compareVersions(left: string, right: string): number;
+export function parseVersionConstraint(
+  constraint: string,
+  label?: string
+): { raw: string; matches(version: { major: number; minor: number; patch: number }): boolean };
 export function checkSchemaVersion(label: string, schemaVersion: string, supportedMajors?: number[]): void;
 export function checkRuntimeCompat(manifest: BundleManifest, runtimeVersion: string): void;
 export const SUPPORTED_SCHEMA_MAJORS: number[];

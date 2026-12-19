@@ -93,6 +93,91 @@ Errors are typed (`MissingArtifactError`, `ChecksumError`, `CompatibilityError`,
 (runtime vs `runtime_compat`, bundle `vocabulary_version` vs vocabulary/semantics
 documents, artifact `schema_version` vs supported major).
 
+## Registers: user-defined keys and lazy downloads
+
+A `semalume.register` document is a portable, platform-independent routing table
+(`schema/register.schema.json` in `grammars`): it maps your own grammar, theme,
+and formatting keys to artifact ids and decides where each key is fetched from.
+Load the register from any URL or filesystem path (`semalume.register.json`);
+loading it fetches only the register itself. A source's manifest/index and
+artifact files are downloaded on first use of a key and verified by the same
+rules as bundles (exact-byte `file_sha256`, content-addressed URL digests,
+canonical artifact checksums, vocabulary version/digest, `runtime_compat`,
+schema major, embedded closure). The same document works in browsers, Workers,
+and Node.
+
+```json
+{
+  "kind": "semalume.register",
+  "schema_version": "1.0.0",
+  "default_source": "official",
+  "sources": {
+    "official": { "kind": "registry", "index": "https://www.semalume.org/data/index.json" },
+    "team": { "kind": "bundle", "manifest": "./data/semalume.bundle.json" }
+  },
+  "grammars": {
+    "js": { "id": "javascript", "source": "official" },
+    "corp": { "id": "corp-lang", "version": "^1.2.0", "source": "team" }
+  },
+  "themes": { "dark": { "id": "base16.dark", "source": "official" } },
+  "formatting": { "adoc": "adoc" }
+}
+```
+
+- `sources`: named descriptors. `bundle` points at a `semalume.bundle` manifest
+  (optional `base_url` overrides relative file resolution); `registry` points
+  at a `semalume.registry` index (optional `mirrors` base URLs are tried when
+  the index or an artifact object is unavailable). A source may also be given
+  inline on a binding: `{ "id": "json", "source": { "kind": "bundle", "manifest": "..." } }`.
+- Bindings (`grammars`, `themes`, `formatting`): a key maps to an artifact id
+  string (uses `default_source`) or `{ id?, version?, source? }`. `id` defaults
+  to the key. `version` is an exact `x.y.z` or a collection constraint (`*`,
+  comparators `>= <= > < = !=`, `^x.y.z`, `~x.y.z`, comma-separated
+  conjunction). A key not listed resolves through `default_source` by artifact
+  id, so listing every language is optional.
+- Locations are URLs (`https://`, `file://`) or Node filesystem paths. Relative
+  locations resolve against the register's own location (URL or path).
+- An optional `checksum` over the canonical JSON of the register (minus
+  `checksum`) is verified when present.
+
+```js
+const { RegisterLoader, createBrowserStorage } = require("semalume");
+
+// Browser / Worker: fetch the register, download grammars/themes on demand.
+const register = await RegisterLoader.fromUrl(
+  "https://example.com/semalume.register.json",
+  { storage: createBrowserStorage() }
+);
+const js = await register.loadGrammar("js"); // downloads only javascript (+ closure)
+const theme = await register.loadTheme("dark");
+const html = js.renderHtml("const x = 1", theme.text);
+const formatting = await register.loadFormatting("adoc");
+const formatted = js.formatJson("a+b", formatting.text);
+```
+
+In Node a register can be loaded from a filesystem path, a `file:` URL, or
+preloaded data:
+
+```js
+const { RegisterLoader, FileStorage } = require("semalume");
+
+const register = await RegisterLoader.fromPath("./semalume.register.json", {
+  storage: new FileStorage("./.semalume-cache"), // optional persistent cache
+});
+const corp = await register.loadGrammar("corp");
+
+// Offline: parsed register object + base location for relative sources.
+const offline = await RegisterLoader.fromPreloaded(registerDocument, { baseUrl: "./" });
+```
+
+Each source is cached under its own namespace and active-bundle pointer, so a
+register can mix several bundles/registries over one `FileStorage` or IndexedDB
+store without one source invalidating another. `describe()` returns the
+resolved key map, sources, and location. `RegistryLoader`
+(`RegistryLoader.fromUrl(indexUrl, { mirrors })`) and `BundleLoader`
+(`loadTheme`, `loadFormatting`, `loadLanguage(token, { version })`) are exported
+for direct use. Errors are the same typed `SemalumeError` subclasses.
+
 ## Web Worker API
 
 `worker.js` is both a Worker entry (it auto-installs the handler on `self.onmessage` when
