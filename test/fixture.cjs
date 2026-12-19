@@ -36,6 +36,7 @@ async function recomputeSemanticsChecksum(semantics) {
 }
 
 async function buildLanguageTexts(id, base, options) {
+  let result;
   if (id === 'json') {
     let packageText = base.packageText;
     let grammarText = base.grammarText;
@@ -54,9 +55,8 @@ async function buildLanguageTexts(id, base, options) {
       pkg.aliases = options.packageAliases.slice();
       packageText = serializeJson(pkg);
     }
-    return { packageText, grammarText, semanticsText };
-  }
-  if (id === 'outer') {
+    result = { packageText, grammarText, semanticsText };
+  } else if (id === 'outer') {
     const pkg = JSON.parse(base.packageText);
     pkg.id = 'outer';
     pkg.title = 'Outer';
@@ -72,13 +72,21 @@ async function buildLanguageTexts(id, base, options) {
     const checksum = await recomputeSemanticsChecksum(semantics);
     pkg.artifacts.semantics = { ...pkg.artifacts.semantics, checksum, path: 'outer.smls.json' };
     pkg.artifacts.grammar = { ...pkg.artifacts.grammar, path: 'outer.parg.json' };
-    return {
+    result = {
       packageText: serializeJson(pkg),
       grammarText: base.grammarText,
       semanticsText: serializeJson(semantics),
     };
+  } else {
+    throw new Error(`unknown fixture language: ${id}`);
   }
-  throw new Error(`unknown fixture language: ${id}`);
+  const targetVersion = options.languageVersions && options.languageVersions[id];
+  if (targetVersion !== undefined) {
+    const pkg = JSON.parse(result.packageText);
+    pkg.version = targetVersion;
+    result.packageText = serializeJson(pkg);
+  }
+  return result;
 }
 
 async function computeManifestChecksum(manifest) {
@@ -145,6 +153,51 @@ async function buildBundle(options = {}) {
     if (options.includeUrls) ref.urls = urls;
     entries.push(ref);
   }
+  for (const id of options.themes || []) {
+    const themeText = readText(`build/artifacts/themes/${id}.smlt.json`);
+    const artifact = JSON.parse(themeText);
+    const relativePath = `themes/${id}.smlt.json`;
+    const hex = await sha256Hex(utf8Bytes(themeText));
+    files[relativePath] = themeText;
+    const entry = {
+      kind: 'theme',
+      id,
+      version: artifact.version || '1.0.0',
+      schema_version: artifact.schema_version || '1.0.0',
+      checksum: artifact.checksum,
+      files: { theme: relativePath },
+      file_sha256: { theme: 'sha256:' + hex },
+    };
+    if (options.includeUrls) {
+      entry.urls = { theme: `${urlsBase}/objects/sha256/${hex}/${path.posix.basename(relativePath)}` };
+    }
+    entries.push(entry);
+  }
+  for (const id of options.formatting || []) {
+    const formattingText = readText(`build/artifacts/formatting/${id}.smlf.json`);
+    const artifact = JSON.parse(formattingText);
+    const relativePath = `formatting/${id}.smlf.json`;
+    const hex = await sha256Hex(utf8Bytes(formattingText));
+    files[relativePath] = formattingText;
+    const without = { ...artifact };
+    delete without.checksum;
+    const checksum = 'sha256:' + (await sha256Hex(canonicalJson(without)));
+    const entry = {
+      kind: 'formatting',
+      id,
+      version: artifact.version || '1.0.0',
+      schema_version: artifact.schema_version || '1.0.0',
+      checksum,
+      files: { formatting: relativePath },
+      file_sha256: { formatting: 'sha256:' + hex },
+    };
+    if (options.includeUrls) {
+      entry.urls = {
+        formatting: `${urlsBase}/objects/sha256/${hex}/${path.posix.basename(relativePath)}`,
+      };
+    }
+    entries.push(entry);
+  }
   entries.sort((left, right) => {
     if (left.kind !== right.kind) return left.kind < right.kind ? -1 : 1;
     if (left.id !== right.id) return left.id < right.id ? -1 : 1;
@@ -167,6 +220,90 @@ async function buildBundle(options = {}) {
     files[vocabularyPath] = vocabularyText;
   }
   return { manifest, files, artifactTexts };
+}
+
+// Builds a semalume.registry index over one or more bundle fixtures; extra
+// bundles add additional versions of the same artifact ids.
+async function buildRegistry(options = {}) {
+  const urlsBase = options.urlsBase || 'https://cdn.test';
+  const built = options.built || (await buildBundle({ ...options, includeUrls: true, urlsBase }));
+  const extraBundles = options.extraBundles || [];
+  const artifacts = [];
+  const seen = new Set();
+  for (const source of [built, ...extraBundles]) {
+    for (const entry of source.manifest.entries) {
+      const key = `${entry.kind}:${entry.id}:${entry.version}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      artifacts.push(JSON.parse(JSON.stringify(entry)));
+    }
+  }
+  artifacts.sort((left, right) => {
+    if (left.kind !== right.kind) return left.kind < right.kind ? -1 : 1;
+    if (left.id !== right.id) return left.id < right.id ? -1 : 1;
+    return compareVersionStrings(left.version, right.version);
+  });
+  const vocabularyText = built.files[built.manifest.vocabulary.path];
+  const vocabularySha = await shaPrefixed(vocabularyText);
+  const vocabularyHex = vocabularySha.replace(/^sha256:/, '');
+  const bundles =
+    options.bundles !== undefined
+      ? options.bundles
+      : [
+          {
+            bundle_version: built.manifest.bundle_version,
+            vocabulary_version: built.manifest.vocabulary_version,
+            runtime_compat: built.manifest.runtime_compat,
+            checksum: built.manifest.checksum,
+            manifest_url: `${urlsBase}/bundles/${built.manifest.bundle_version}/semalume.bundle.json`,
+            tarball_url: `${urlsBase}/bundles/${built.manifest.bundle_version}.tar.gz`,
+            tarball_sha256: 'sha256:' + '0'.repeat(64),
+          },
+        ];
+  const registry = {
+    kind: 'semalume.registry',
+    schema_version: '1.0.0',
+    registry_version: options.registryVersion || '1.0.0',
+    vocabulary_version: built.manifest.vocabulary_version,
+    bundles,
+    artifacts,
+    vocabulary: {
+      version: built.manifest.vocabulary_version,
+      url: `${urlsBase}/objects/sha256/${vocabularyHex}/vocabulary.json`,
+      sha256: vocabularySha,
+    },
+    licenses: {},
+    provenance: [],
+  };
+  if (options.mirrors !== undefined) registry.mirrors = options.mirrors;
+  return { registry, built, files: built.files, extraBundles };
+}
+
+function compareVersionStrings(left, right) {
+  const leftParts = String(left).split('.').map(Number);
+  const rightParts = String(right).split('.').map(Number);
+  for (let index = 0; index < 3; index += 1) {
+    if (leftParts[index] !== rightParts[index]) return leftParts[index] < rightParts[index] ? -1 : 1;
+  }
+  return 0;
+}
+
+// URL -> text map for every artifact URL in a registry fixture (including
+// vocabulary), ready for createMemoryFetch.
+function registryFetchMap(info) {
+  const urls = {};
+  for (const source of [info.built, ...(info.extraBundles || [])]) {
+    for (const entry of source.manifest.entries) {
+      for (const [role, url] of Object.entries(entry.urls || {})) {
+        const relativePath = entry.files && entry.files[role];
+        if (relativePath && source.files[relativePath] !== undefined) {
+          urls[url] = source.files[relativePath];
+        }
+      }
+    }
+  }
+  urls[info.registry.vocabulary.url] = info.files[info.built.manifest.vocabulary.path];
+  return urls;
 }
 
 function writeBundleToDirectory(directory, fixture) {
@@ -220,6 +357,8 @@ module.exports = {
   computeManifestChecksum,
   signManifest,
   buildBundle,
+  buildRegistry,
+  registryFetchMap,
   writeBundleToDirectory,
   createMemoryFetch,
 };

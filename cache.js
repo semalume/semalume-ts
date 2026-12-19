@@ -11,7 +11,9 @@
 //
 // VersionedCache namespaces every key under the bundle identity
 // (bundle_version + manifest checksum) and discards the previous bundle's
-// entries whenever a new bundle_version or checksum is observed.
+// entries whenever a new bundle_version or checksum is observed. An optional
+// scope isolates the active-bundle pointer per source so several sources can
+// share one storage without invalidating each other.
 
 const { isNodeRuntime } = require('./canonical.js');
 
@@ -294,7 +296,7 @@ function bundleNamespace(bundleVersion, checksum) {
 }
 
 class VersionedCache {
-  constructor(storage, identity) {
+  constructor(storage, identity, options = {}) {
     if (!identity || !identity.bundle_version || !identity.checksum) {
       throw new TypeError('VersionedCache requires bundle_version and checksum');
     }
@@ -302,6 +304,8 @@ class VersionedCache {
     this.bundleVersion = identity.bundle_version;
     this.checksum = identity.checksum;
     this.namespace = bundleNamespace(identity.bundle_version, identity.checksum);
+    this.scope = options.scope ? String(options.scope) : null;
+    this.activeKey = this.scope ? ACTIVE_KEY + ':' + this.scope : ACTIVE_KEY;
     this._prepared = null;
   }
 
@@ -316,7 +320,7 @@ class VersionedCache {
       const storage = this._storage();
       const invalidated = [];
       let previous = null;
-      const activeRaw = await storage.get(ACTIVE_KEY);
+      const activeRaw = await storage.get(this.activeKey);
       if (activeRaw) {
         try {
           previous = JSON.parse(activeRaw);
@@ -336,7 +340,7 @@ class VersionedCache {
         }
       }
       await storage.set(
-        ACTIVE_KEY,
+        this.activeKey,
         JSON.stringify({
           bundle_version: this.bundleVersion,
           checksum: this.checksum,
