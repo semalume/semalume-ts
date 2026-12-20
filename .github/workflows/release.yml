@@ -27,6 +27,7 @@ jobs:
         run: |
           ruby -e 's = File.read("Cargo.toml").sub(/^version = "[^"]+"/, "version = \"#{ENV["VERSION"]}\""); File.write("Cargo.toml", s)'
           ruby -rjson -e 'p = "package.json"; d = JSON.parse(File.read(p)); d["version"] = ENV["VERSION"]; File.write(p, JSON.pretty_generate(d) + "\n")'
+          ruby -e 's = File.read("version.js").sub(/RUNTIME_VERSION = \x27[^\x27]+\x27/, "RUNTIME_VERSION = \x27#{ENV["VERSION"]}\x27"); File.write("version.js", s)'
           cargo install wasm-bindgen-cli --version 0.2.130 || true
           npm run build:wasm
           npm pack

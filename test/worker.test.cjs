@@ -14,6 +14,7 @@ const {
   SemalumeError,
 } = require('../index.js');
 const fixture = require('./fixture.cjs');
+const { RUNTIME_VERSION } = require('../version.js');
 
 const INPUT = '{"a": [1, true]}';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -43,7 +44,7 @@ async function testHandlerFlatConfig() {
   assert.equal(initReply.ok, true);
   assert.equal(initReply.result.language, 'json');
   assert.equal(initReply.result.initialized, true);
-  assert.equal(initReply.result.runtimeVersion, '0.1.4');
+  assert.equal(initReply.result.runtimeVersion, RUNTIME_VERSION);
 
   const tokenizeReply = await handler.handle({ id: 2, op: 'tokenize', input: INPUT });
   assert.equal(tokenizeReply.id, 2);

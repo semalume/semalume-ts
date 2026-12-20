@@ -116,8 +116,10 @@ jobs:
         run: |
           perl -pi -e 's/^version = "[^"]+"/version = "$ENV{VERSION}"/' Cargo.toml
           npm pkg set version="$VERSION"
+          perl -pi -e 's/const RUNTIME_VERSION = \x27[^\x27]+\x27/const RUNTIME_VERSION = \x27$ENV{VERSION}\x27/' version.js
           grep -q "^version = \"${VERSION}\"" Cargo.toml
           grep -q "\"version\": \"${VERSION}\"" package.json
+          grep -q "const RUNTIME_VERSION = '${VERSION}'" version.js
 
       - name: Install wasm-bindgen CLI
         # Must match the wasm-bindgen crate version pinned in Cargo.lock.
