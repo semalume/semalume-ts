@@ -221,19 +221,19 @@ async function readFetchedBytes(result) {
     return { ok: true, status: 200, bytes: toBytes(result) };
   }
   if (typeof result === 'object') {
-    if (result.bytes !== undefined && result.arrayBuffer === undefined && result.text === undefined) {
-      return { ok: true, status: result.status || 200, bytes: toBytes(result.bytes) };
-    }
     if (result.ok === false) return { ok: false, status: result.status || 404 };
     let bytes = null;
-    if (result.bytes !== undefined) {
+    if (result.bytes !== undefined && typeof result.bytes !== 'function') {
       bytes = toBytes(result.bytes);
     } else if (typeof result.arrayBuffer === 'function') {
       bytes = new Uint8Array(await result.arrayBuffer());
+    } else if (typeof result.bytes === 'function') {
+      const value = await result.bytes();
+      bytes = value instanceof ArrayBuffer ? new Uint8Array(value) : toBytes(value);
     } else if (typeof result.text === 'function') {
       bytes = utf8Bytes(await result.text());
     }
-    if (bytes) return { ok: true, status: result.status || 200, bytes };
+    if (bytes !== null) return { ok: true, status: result.status || 200, bytes };
   }
   return { ok: false, status: 0 };
 }

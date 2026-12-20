@@ -630,6 +630,58 @@ async function testDirectBundleLoaderThemesAndFormatting() {
   );
 }
 
+async function testFetchResponseObjects() {
+  const built = await fixture.buildBundle({
+    languages: ['json'],
+    themes: ['base16.dark'],
+    formatting: ['json'],
+  });
+  const register = {
+    kind: 'semalume.register',
+    schema_version: '1.0.0',
+    default_source: 'local',
+    sources: { local: { kind: 'bundle', manifest: './bundle/semalume.bundle.json' } },
+  };
+  const registerUrl = 'https://resp.test/semalume.register.json';
+  const bundleBase = 'https://resp.test/bundle/';
+  const urlMap = {};
+  urlMap[registerUrl] = JSON.stringify(register);
+  urlMap[bundleBase + 'semalume.bundle.json'] = JSON.stringify(built.manifest);
+  for (const [relativePath, text] of Object.entries(built.files)) {
+    urlMap[bundleBase + relativePath] = text;
+  }
+  const memory = fixture.createMemoryFetch(urlMap);
+  // Node 22+ Fetch Response objects expose bytes() alongside arrayBuffer();
+  // serve response-like objects with both methods to cover that shape.
+  const responseFetch = async (url) => {
+    const result = await memory.fetch(url);
+    if (!result.ok) return { ok: false, status: result.status };
+    return {
+      ok: true,
+      status: 200,
+      url,
+      async arrayBuffer() {
+        return result.arrayBuffer();
+      },
+      async bytes() {
+        return new Uint8Array(await result.arrayBuffer());
+      },
+      async text() {
+        return result.text();
+      },
+    };
+  };
+  const loader = await RegisterLoader.fromUrl(registerUrl, { fetch: responseFetch });
+  const base = fixture.loadBaseTexts();
+  const direct = new Runtime(base.grammarText, base.semanticsText);
+  const handle = await loader.loadGrammar('json');
+  assert.equal(handle.tokenizeJson(INPUT), direct.tokenizeJson(INPUT));
+  const formatting = await loader.loadFormatting('json');
+  assert.equal(formatting.parsed.kind, 'semalume.formatting');
+  const theme = await loader.loadTheme('base16.dark');
+  assert.equal(theme.parsed.kind, 'semalume.theme');
+}
+
 async function main() {
   await testRegisterValidation();
   await testRegisterLazyBundleDownload();
@@ -640,6 +692,7 @@ async function main() {
   await testFilePathsAndPreloaded();
   await testMultiSourceCacheIsolation();
   await testDirectBundleLoaderThemesAndFormatting();
+  await testFetchResponseObjects();
   console.log('ts register ok');
 }
 
