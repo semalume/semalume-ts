@@ -1,0 +1,140 @@
+name: Release npm (semalume)
+
+# Trusted publishing: keyless OIDC. Requires the owner-side registration
+# on npmjs.com — package `semalume` → Settings → Trusted Publishing:
+#   Repository: semalume/semalume-ts | Workflow: publish.yml (no environment)
+#
+# The published package is precompiled: the wasm bundle in pkg/ is built
+# from the sibling semalume-rs checkout with the pinned wasm-bindgen CLI
+# (matching the wasm-bindgen crate in Cargo.lock). Installing the npm
+# package requires no Rust toolchain.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish (x.y.Z; stamped into Cargo.toml and package.json)"
+        required: true
+        type: string
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  id-token: write # the OIDC token that replaces the npm token
+
+concurrency:
+  group: release-npm
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      WORKSPACE: ${{ github.workspace }}
+      INPUT_VERSION: ${{ inputs.version }}
+      RELEASE_TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: semalume-ts
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+
+      - name: Checkout sibling repositories
+        run: |
+          git clone --depth 1 https://github.com/semalume/semalume-rs.git "$WORKSPACE/semalume-rs"
+          git clone --depth 1 https://github.com/semalume/grammars.git "$WORKSPACE/grammars"
+          git clone --depth 1 https://github.com/semalume/themes.git "$WORKSPACE/themes"
+          git clone --depth 1 https://github.com/semalume/semalume-ruby.git "$WORKSPACE/semalume-ruby"
+
+      - name: Install parsanol
+        run: gem install parsanol --no-document
+
+      - name: Build artifacts for tests
+        run: |
+          set -euo pipefail
+          ROOTS="$RUNNER_TEMP/semalume-roots"
+          mkdir -p "$ROOTS/grammars/languages" "$ROOTS/grammars/formatting" "$ROOTS/themes/themes"
+
+          # Transitive embedded-language closure of the languages used by tests
+          # (json, markdown, adoc, html, css, javascript).
+          ruby - "$WORKSPACE" > "$RUNNER_TEMP/languages.txt" <<'RUBY'
+          workspace = ARGV[0]
+          queue = %w[json markdown adoc html css javascript]
+          seen = {}
+          until queue.empty?
+            id = queue.shift
+            next if seen[id]
+            next unless File.directory?(File.join(workspace, "grammars", "languages", id))
+            seen[id] = true
+            source = File.join(workspace, "grammars", "languages", id, "#{id}.smls")
+            next unless File.file?(source)
+            File.read(source).scan(/"\.\.\/([A-Za-z0-9_]+)\//).flatten.each { |dep| queue << dep }
+          end
+          puts seen.keys.sort
+          RUBY
+
+          while IFS= read -r id; do
+            [ -n "$id" ] || continue
+            ln -s "$WORKSPACE/grammars/languages/$id" "$ROOTS/grammars/languages/$id"
+          done < "$RUNNER_TEMP/languages.txt"
+          for file in "$WORKSPACE"/grammars/formatting/*.smlf; do
+            ln -s "$file" "$ROOTS/grammars/formatting/$(basename "$file")"
+          done
+          for file in "$WORKSPACE"/themes/themes/*.slt; do
+            ln -s "$file" "$ROOTS/themes/themes/$(basename "$file")"
+          done
+
+          ruby -I "$WORKSPACE/semalume-ruby/lib" "$WORKSPACE/semalume-ruby/exe/semalume" build \
+            --roots "$ROOTS" \
+            --vocabulary "$WORKSPACE/grammars/vocabulary/semalume-vocabulary.json"
+
+          mkdir -p "$WORKSPACE/build"
+          cp -R "$ROOTS/build/artifacts" "$WORKSPACE/build/artifacts"
+
+      - name: Resolve the release version
+        run: |
+          v="$INPUT_VERSION"
+          if [ -z "$v" ] && [ -n "$RELEASE_TAG" ]; then v="${RELEASE_TAG#v}"; fi
+          if [ -z "$v" ]; then echo "version input or release tag is required" >&2; exit 1; fi
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+
+      - name: Stamp the release version
+        working-directory: semalume-ts
+        run: |
+          perl -pi -e 's/^version = "[^"]+"/version = "$ENV{VERSION}"/' Cargo.toml
+          npm pkg set version="$VERSION"
+          perl -pi -e 's/const RUNTIME_VERSION = \x27[^\x27]+\x27/const RUNTIME_VERSION = \x27$ENV{VERSION}\x27/' version.js
+          grep -q "^version = \"${VERSION}\"" Cargo.toml
+          grep -q "\"version\": \"${VERSION}\"" package.json
+          grep -q "const RUNTIME_VERSION = '${VERSION}'" version.js
+
+      - name: Install wasm-bindgen CLI
+        # Must match the wasm-bindgen crate version pinned in Cargo.lock.
+        run: cargo install wasm-bindgen-cli --version 0.2.130
+
+      - name: Build wasm package
+        working-directory: semalume-ts
+        run: npm run build:wasm
+
+      - name: Test
+        working-directory: semalume-ts
+        run: npm test
+
+      - name: Publish with provenance
+        working-directory: semalume-ts
+        run: npm publish --access public --provenance
+        env:
+          NODE_AUTH_TOKEN: "" # explicit: trusted publishing only, no token
