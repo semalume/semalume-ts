@@ -2,6 +2,20 @@
 
 const wasm = require('./pkg/semalume_ts.js');
 
+function utf8Length(text) {
+  if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(text).length;
+  if (typeof Buffer !== 'undefined') return Buffer.byteLength(text, 'utf8');
+  return text.length;
+}
+
+function utf8Slice(text, start, end) {
+  if (typeof TextEncoder !== 'undefined') {
+    const bytes = new TextEncoder().encode(text).subarray(start, end);
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+  return Buffer.from(text, 'utf8').subarray(start, end).toString('utf8');
+}
+
 class Token {
   constructor(raw) {
     this.offset = raw.offset;
@@ -14,13 +28,279 @@ class Token {
   }
 }
 
+class StreamDiagnostic {
+  constructor(raw) {
+    this.code = raw.code;
+    this.severity = raw.severity;
+    this.message = raw.message;
+    this.rule = raw.rule;
+    this.offset = raw.offset;
+    this.endOffset = raw.endOffset;
+    this.line = raw.line;
+    this.column = raw.column;
+    this.endLine = raw.endLine;
+    this.endColumn = raw.endColumn;
+  }
+
+  get isError() {
+    return this.severity === 'error';
+  }
+
+  get isWarning() {
+    return this.severity === 'warning';
+  }
+
+  toString() {
+    const location = this.line ? ` (${this.line}:${this.column || 1})` : '';
+    return `${this.severity}: [${this.code}] ${this.message}${location}`;
+  }
+}
+
 class TokenStream {
   constructor(payload, rawCanonical) {
     this.language = payload.language;
     this.entry = payload.entry;
-    this.diagnostics = payload.diagnostics || [];
+    this.diagnostics = (payload.diagnostics || []).map((item) => new StreamDiagnostic(item));
     this.tokens = (payload.tokens || []).map((token) => new Token(token));
     this.canonicalJson = rawCanonical || JSON.stringify(payload);
+  }
+
+  reconstructs(input) {
+    let cursor = 0;
+    for (const token of this.tokens) {
+      if (token.offset !== cursor) return false;
+      cursor += token.length;
+    }
+    return cursor === utf8Length(input);
+  }
+
+  errors() {
+    return this.diagnostics.filter((item) => item.isError);
+  }
+}
+
+class SourceIdentity {
+  constructor(raw) {
+    this.encoding = raw.encoding;
+    this.byteLength = raw.byte_length;
+    this.sha256 = raw.sha256;
+  }
+}
+
+class Provenance {
+  constructor(raw) {
+    this.grammarChecksum = raw.grammar_checksum;
+    this.grammarSourceHash = raw.grammar_source_hash;
+    this.semanticsChecksum = raw.semantics_checksum;
+    this.semanticsSourceHash = raw.semantics_source_hash;
+    this.vocabularyVersion = raw.vocabulary_version;
+    this.engineName = raw.engine_name;
+    this.engineVersion = raw.engine_version;
+  }
+}
+
+class SemanticStream {
+  constructor(payload) {
+    this.kind = payload.kind;
+    this.schemaVersion = payload.schema_version;
+    this.language = payload.language;
+    this.entry = payload.entry;
+    this.source = new SourceIdentity(payload.source || {});
+    this.provenance = new Provenance(payload.provenance || {});
+    this.tokens = (payload.tokens || []).map((token) => new Token(token));
+    this.diagnostics = (payload.diagnostics || []).map((item) => new StreamDiagnostic(item));
+    this.id = payload.id;
+  }
+
+  reconstructs(input) {
+    let cursor = 0;
+    for (const token of this.tokens) {
+      if (token.offset !== cursor) return false;
+      cursor += token.length;
+    }
+    return cursor === utf8Length(input);
+  }
+
+  errors() {
+    return this.diagnostics.filter((item) => item.isError);
+  }
+}
+
+class TokenLegend {
+  constructor(raw) {
+    this.tokenTypes = raw.tokenTypes || [];
+    this.tokenModifiers = raw.tokenModifiers || [];
+  }
+
+  typeName(index) {
+    return this.tokenTypes[index];
+  }
+
+  modifierNames(mask) {
+    const names = [];
+    const bits = mask | 0;
+    this.tokenModifiers.forEach((name, index) => {
+      if ((bits & (1 << index)) !== 0) names.push(name);
+    });
+    return names;
+  }
+}
+
+class SemanticTokens {
+  constructor(payload) {
+    this.kind = payload.kind;
+    this.encoding = payload.encoding;
+    this.resultId = payload.resultId;
+    this.legend = new TokenLegend(payload.legend || {});
+    this.data = payload.data || [];
+  }
+}
+
+class EditorTokens {
+  constructor(payload) {
+    this.kind = payload.kind;
+    this.schemaVersion = payload.schema_version;
+    this.encoding = payload.encoding;
+    this.resultId = payload.resultId;
+    this.legend = new TokenLegend(payload.legend || {});
+    this.data = payload.data || [];
+  }
+}
+
+class FormatEdit {
+  constructor(raw) {
+    this.start = raw.start;
+    this.end = raw.end;
+    this.newText = raw.newText;
+  }
+}
+
+class FormatResult {
+  constructor(payload) {
+    this.kind = payload.kind;
+    this.language = payload.language;
+    this.mode = payload.mode;
+    this.edits = (payload.edits || []).map((edit) => new FormatEdit(edit));
+    this.formatted = payload.formatted;
+  }
+
+  get changed() {
+    return this.edits.length > 0;
+  }
+}
+
+class PresentationStyle {
+  constructor(raw) {
+    this.foreground = raw.foreground;
+    this.background = raw.background;
+    this.bold = Boolean(raw.bold);
+    this.italic = Boolean(raw.italic);
+    this.underline = Boolean(raw.underline);
+    this.overline = Boolean(raw.overline);
+    this.strikethrough = Boolean(raw.strikethrough);
+    this.superscript = Boolean(raw.superscript);
+    this.subscript = Boolean(raw.subscript);
+    this.highlight = raw.highlight;
+    this.fontFamily = raw.font_family;
+    this.fontStyle = raw.font_style;
+    this.fontWeight = raw.font_weight;
+    this.fontWidth = raw.font_width;
+  }
+}
+
+class ThemeRef {
+  constructor(raw) {
+    this.id = raw.id;
+    this.version = raw.version;
+    this.checksum = raw.checksum;
+  }
+}
+
+class ProfileRef {
+  constructor(raw) {
+    this.id = raw.id;
+    this.checksum = raw.checksum;
+  }
+}
+
+class PresentationSpan {
+  constructor(raw) {
+    this.offset = raw.offset;
+    this.length = raw.length;
+    this.text = raw.text;
+    this.role = raw.role;
+    this.modifiers = raw.modifiers || [];
+    this.language = raw.language;
+    this.style = new PresentationStyle(raw.style || {});
+  }
+}
+
+class Presentation {
+  constructor(payload) {
+    this.kind = payload.kind;
+    this.schemaVersion = payload.schema_version;
+    this.medium = payload.medium;
+    this.vocabularyVersion = payload.vocabulary_version;
+    this.theme = new ThemeRef(payload.theme || {});
+    this.profile = payload.profile ? new ProfileRef(payload.profile) : null;
+    this.media = payload.media || [];
+    this.spans = (payload.spans || []).map((span) => new PresentationSpan(span));
+  }
+}
+
+class CstNode {
+  constructor(raw) {
+    this.id = raw.id;
+    this.kind = raw.kind;
+    this.field = raw.field;
+    this.path = raw.path;
+    this.start = raw.start;
+    this.end = raw.end;
+    this.role = raw.role;
+    this.modifiers = raw.modifiers || [];
+    this.language = raw.language;
+    this.recovery = Boolean(raw.recovery);
+    this.trivia = Boolean(raw.trivia);
+    this.children = raw.children || [];
+  }
+
+  get leaf() {
+    return this.children.length === 0;
+  }
+}
+
+class Cst {
+  constructor(payload) {
+    this.kind = payload.kind;
+    this.schemaVersion = payload.schema_version;
+    this.textHash = payload.text_hash;
+    this.complete = Boolean(payload.complete);
+    this.root = payload.root;
+    this.nodes = (payload.nodes || []).map((node) => new CstNode(node));
+  }
+
+  get rootNode() {
+    return this.nodes[this.root];
+  }
+
+  node(index) {
+    return this.nodes[index];
+  }
+
+  nodeById(id) {
+    return this.nodes.find((node) => node.id === id);
+  }
+
+  childrenOf(index) {
+    const parent = typeof index === 'number' ? this.nodes[index] : index;
+    if (!parent) return [];
+    return parent.children.map((child) => this.nodes[child]).filter(Boolean);
+  }
+
+  text(input, index) {
+    const node = typeof index === 'number' ? this.nodes[index] : index;
+    if (!node) return '';
+    return utf8Slice(input, node.start, node.end);
   }
 }
 
@@ -49,6 +329,10 @@ class Runtime {
     return new TokenStream(JSON.parse(raw), raw);
   }
 
+  semanticStream(input, entry) {
+    return new SemanticStream(JSON.parse(this.semanticStreamJson(input, entry)));
+  }
+
   renderHtml(input, themeJson, entry) {
     return this._wasm.renderHtml(input, themeJson, entry);
   }
@@ -59,6 +343,10 @@ class Runtime {
 
   presentJson(input, themeJson, vocabularyJson, profileJson, entry) {
     return this._wasm.presentJson(input, themeJson, vocabularyJson, profileJson, entry);
+  }
+
+  present(input, themeJson, vocabularyJson, profileJson, entry) {
+    return new Presentation(JSON.parse(this.presentJson(input, themeJson, vocabularyJson, profileJson, entry)));
   }
 
   renderLatex(input, themeJson, vocabularyJson, profileJson, entry) {
@@ -81,12 +369,32 @@ class Runtime {
     return this._wasm.semanticTokensJson(input, encoding, entry);
   }
 
+  semanticTokens(input, encoding = 'utf-16', entry) {
+    return new SemanticTokens(JSON.parse(this.semanticTokensJson(input, encoding, entry)));
+  }
+
   editorTokensJson(input, encoding = 'utf-16', entry) {
     return this._wasm.editorTokensJson(input, encoding, entry);
   }
 
+  editorTokens(input, encoding = 'utf-16', entry) {
+    return new EditorTokens(JSON.parse(this.editorTokensJson(input, encoding, entry)));
+  }
+
   formatJson(input, modelJson, mode = 'full', start, end, offset, typed, entry) {
     return this._wasm.formatJson(input, modelJson, mode, start, end, offset, typed, entry);
+  }
+
+  format(input, modelJson, mode = 'full', start, end, offset, typed, entry) {
+    return new FormatResult(JSON.parse(this.formatJson(input, modelJson, mode, start, end, offset, typed, entry)));
+  }
+
+  cstJson(input, entry) {
+    return this._wasm.cstJson(input, entry);
+  }
+
+  cst(input, entry) {
+    return new Cst(JSON.parse(this.cstJson(input, entry)));
   }
 
   static renderCss(themeJson, vocabularyJson, profileJson) {
@@ -107,6 +415,22 @@ module.exports = {
   Runtime,
   Token,
   TokenStream,
+  StreamDiagnostic,
+  SourceIdentity,
+  Provenance,
+  SemanticStream,
+  TokenLegend,
+  SemanticTokens,
+  EditorTokens,
+  FormatEdit,
+  FormatResult,
+  PresentationStyle,
+  ThemeRef,
+  ProfileRef,
+  PresentationSpan,
+  Presentation,
+  CstNode,
+  Cst,
   ...canonical,
   ...cache,
   ...bundle,

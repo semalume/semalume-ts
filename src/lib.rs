@@ -6,6 +6,7 @@ use semalume::present::{
     render_docx, render_docx_xml, render_editor_tokens, render_latex, render_pdf,
     render_presentation_json, StyleContext,
 };
+use semalume::cst;
 use semalume::semtokens;
 use semalume::{serialize, AppearanceProfile, Lexicon, PositionEncoding, ThemeArtifact, Vocabulary};
 
@@ -332,6 +333,46 @@ impl Runtime {
             "formatted": formatted,
         });
         Ok(value.to_string())
+    }
+
+    #[wasm_bindgen(js_name = cstJson)]
+    pub fn cst_json(&self, input: &str, entry: Option<String>) -> Result<String, JsValue> {
+        let stream = self
+            .lexicon
+            .tokenize(&self.language, entry.as_deref(), input)
+            .map_err(js_error)?;
+        let loaded = self
+            .lexicon
+            .language(&self.language)
+            .ok_or_else(|| js_error(format!("unknown language: {}", self.language)))?;
+        let entry_name = stream.entry.clone();
+        let (shape, complete) = match loaded.grammar.artifact.parse_shape(&entry_name, input) {
+            Ok(shape) => (Some(shape), true),
+            Err(_) => match loaded.grammar.artifact.parse_shape_recovering(&entry_name, input) {
+                Ok(envelope) => {
+                    if envelope.get("ok").and_then(serde_json::Value::as_bool) == Some(true) {
+                        (envelope.get("shape").cloned(), true)
+                    } else {
+                        (
+                            envelope
+                                .get("shape")
+                                .cloned()
+                                .or_else(|| envelope.get("partial").cloned()),
+                            false,
+                        )
+                    }
+                }
+                Err(_) => (None, false),
+            },
+        };
+        let tree = cst::build(
+            &stream,
+            input,
+            shape.as_ref(),
+            complete,
+            Some(&loaded.classification),
+        );
+        Ok(tree.to_value().to_string())
     }
 
     #[wasm_bindgen(js_name = renderAnsi)]
