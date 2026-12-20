@@ -17,12 +17,162 @@ export class Token implements TokenRecord {
   modifiers: string[];
   language?: string;
 }
+export class StreamDiagnostic {
+  readonly code: string;
+  readonly severity: string;
+  readonly message: string;
+  readonly rule?: string;
+  readonly offset?: number;
+  readonly endOffset?: number;
+  readonly line?: number;
+  readonly column?: number;
+  readonly endLine?: number;
+  readonly endColumn?: number;
+  readonly isError: boolean;
+  readonly isWarning: boolean;
+  toString(): string;
+}
 export class TokenStream {
   language: string;
   entry: string;
-  diagnostics: unknown[];
+  diagnostics: StreamDiagnostic[];
   tokens: Token[];
   canonicalJson: string;
+  reconstructs(input: string): boolean;
+  errors(): StreamDiagnostic[];
+}
+export class SourceIdentity {
+  encoding: string;
+  byteLength: number;
+  sha256: string;
+}
+export class Provenance {
+  grammarChecksum: string;
+  grammarSourceHash: string;
+  semanticsChecksum: string;
+  semanticsSourceHash: string;
+  vocabularyVersion: string;
+  engineName: string;
+  engineVersion: string;
+}
+export class SemanticStream {
+  kind: string;
+  schemaVersion: string;
+  language: string;
+  entry: string;
+  source: SourceIdentity;
+  provenance: Provenance;
+  tokens: Token[];
+  diagnostics: StreamDiagnostic[];
+  id: string;
+  reconstructs(input: string): boolean;
+  errors(): StreamDiagnostic[];
+}
+export class TokenLegend {
+  tokenTypes: string[];
+  tokenModifiers: string[];
+  typeName(index: number): string | undefined;
+  modifierNames(mask: number): string[];
+}
+export class SemanticTokens {
+  kind: string;
+  encoding: string;
+  resultId: string;
+  legend: TokenLegend;
+  data: number[];
+}
+export class EditorTokens {
+  kind: string;
+  schemaVersion: string;
+  encoding: string;
+  resultId: string;
+  legend: TokenLegend;
+  data: number[];
+}
+export class FormatEdit {
+  start: number;
+  end: number;
+  newText: string;
+}
+export class FormatResult {
+  kind: string;
+  language: string;
+  mode: string;
+  edits: FormatEdit[];
+  formatted: string;
+  readonly changed: boolean;
+}
+export class PresentationStyle {
+  foreground?: string;
+  background?: string;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  overline: boolean;
+  strikethrough: boolean;
+  superscript: boolean;
+  subscript: boolean;
+  highlight?: string;
+  fontFamily?: string;
+  fontStyle?: string;
+  fontWeight?: string;
+  fontWidth?: string;
+}
+export class ThemeRef {
+  id: string;
+  version: string;
+  checksum: string;
+}
+export class ProfileRef {
+  id: string;
+  checksum: string;
+}
+export class PresentationSpan {
+  offset: number;
+  length: number;
+  text: string;
+  role: string;
+  modifiers: string[];
+  language?: string;
+  style: PresentationStyle;
+}
+export class Presentation {
+  kind: string;
+  schemaVersion: string;
+  medium: string;
+  vocabularyVersion: string;
+  theme: ThemeRef;
+  profile: ProfileRef | null;
+  media: string[];
+  spans: PresentationSpan[];
+}
+export class CstNode {
+  id: number;
+  kind: string;
+  field?: string;
+  path?: string;
+  start: number;
+  end: number;
+  role?: string;
+  modifiers: string[];
+  language?: string;
+  recovery: boolean;
+  trivia: boolean;
+  children: number[];
+  readonly leaf: boolean;
+}
+export class Cst {
+  kind: string;
+  schemaVersion: string;
+  textHash: string;
+  complete: boolean;
+  root: number;
+  nodes: CstNode[];
+  readonly rootNode: CstNode | undefined;
+  node(index: number): CstNode | undefined;
+  nodeById(id: number): CstNode | undefined;
+  childrenOf(index: number | CstNode): CstNode[];
+  text(input: string, index: number | CstNode): string;
 }
 export interface EmbeddedLanguage {
   language: string;
@@ -34,16 +184,23 @@ export class Runtime {
   tokenizeJson(input: string, entry?: string): string;
   semanticStreamJson(input: string, entry?: string): string;
   tokenize(input: string, entry?: string): TokenStream;
+  semanticStream(input: string, entry?: string): SemanticStream;
   renderHtml(input: string, themeJson: string, entry?: string): string;
   renderAnsi(input: string, themeJson: string, vocabularyJson: string, mode: string, entry?: string, profileJson?: string): string;
   presentJson(input: string, themeJson: string, vocabularyJson: string, profileJson?: string, entry?: string): string;
+  present(input: string, themeJson: string, vocabularyJson: string, profileJson?: string, entry?: string): Presentation;
   renderLatex(input: string, themeJson: string, vocabularyJson: string, profileJson?: string, entry?: string): string;
   renderPdf(input: string, themeJson: string, vocabularyJson: string, profileJson?: string, entry?: string): Uint8Array;
   renderDocx(input: string, themeJson: string, vocabularyJson: string, profileJson?: string, entry?: string): Uint8Array;
   renderDocxXml(input: string, themeJson: string, vocabularyJson: string, profileJson?: string, entry?: string): string;
   semanticTokensJson(input: string, encoding?: 'utf-8' | 'utf-16' | 'utf-32', entry?: string): string;
+  semanticTokens(input: string, encoding?: 'utf-8' | 'utf-16' | 'utf-32', entry?: string): SemanticTokens;
   editorTokensJson(input: string, encoding?: 'utf-8' | 'utf-16' | 'utf-32', entry?: string): string;
+  editorTokens(input: string, encoding?: 'utf-8' | 'utf-16' | 'utf-32', entry?: string): EditorTokens;
   formatJson(input: string, modelJson?: string, mode?: 'full' | 'range' | 'on-type', start?: number, end?: number, offset?: number, typed?: string, entry?: string): string;
+  format(input: string, modelJson?: string, mode?: 'full' | 'range' | 'on-type', start?: number, end?: number, offset?: number, typed?: string, entry?: string): FormatResult;
+  cstJson(input: string, entry?: string): string;
+  cst(input: string, entry?: string): Cst;
   static renderCss(themeJson: string, vocabularyJson: string, profileJson?: string): string;
 }
 
