@@ -33,13 +33,25 @@ console.log(runtime.renderHtml('{"a": 1}', theme));
 Derived (flavor) themes are authored as `semalume_theme "<id>" { extends "<base>" ... }` and
 compile to complete `semalume.theme` packages, so a flavor theme is passed directly as `theme`.
 
-Classes: `Runtime`, `Token`, `TokenStream`.
+Classes: `Runtime`, `Token`, `TokenStream`, `StreamDiagnostic`, `SourceIdentity`, `Provenance`,
+`SemanticStream`, `TokenLegend`, `SemanticTokens`, `EditorTokens`, `FormatEdit`, `FormatResult`,
+`PresentationStyle`, `ThemeRef`, `ProfileRef`, `PresentationSpan`, `Presentation`, `CstNode`, `Cst`.
 
 Runtime methods: `tokenize`, `tokenizeJson`, `renderHtml`, `renderAnsi`, `presentJson`,
 `renderLatex`, `renderPdf` (Uint8Array), `renderDocx` (Uint8Array), `renderDocxXml`,
 `semanticTokensJson(input, encoding)`, `editorTokensJson(input, encoding)`,
 `formatJson(input, modelJson, mode, start, end, offset, typed, entry)`; static `renderCss`.
 Legend and encodings: UTF-8 / UTF-16 / UTF-32 semantic tokens.
+
+Typed result methods (no raw hash access): `semanticStream(input, entry)` → `SemanticStream`
+(`source`, `provenance`, `tokens`, `diagnostics`, `id`, `reconstructs`), `semanticTokens(...)` /
+`editorTokens(...)` → `SemanticTokens` / `EditorTokens` (`encoding`, `resultId`, `legend` →
+`TokenLegend` with `typeName`/`modifierNames`, `data`), `present(...)` → `Presentation`
+(`theme`, `profile`, `media`, `spans` → `PresentationSpan` with `style` → `PresentationStyle`),
+`format(...)` → `FormatResult` (`edits` → `FormatEdit`, `formatted`, `changed`), and `cst(input,
+entry)` → `Cst` (`rootNode`, `node(index)`, `nodeById(id)`, `childrenOf`, `text`, `complete`,
+nodes → `CstNode` with `leaf`/`recovery`/`trivia`). `TokenStream.diagnostics` is an array of
+`StreamDiagnostic`. The raw `*Json` methods remain for canonical JSON payloads.
 
 ## Bundles: browser and online editor runtime
 
