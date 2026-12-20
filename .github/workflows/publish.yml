@@ -46,7 +46,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-          registry-url: "https://registry.npmjs.org"
+          # No registry-url and no token, as plurimath-ts and logifos-ts
+          # publish: a configured token, even an empty one in the .npmrc,
+          # makes npm skip the OIDC exchange and fail with ENEEDAUTH. The
+          # public registry is the default.
+      - name: Set up npm trusted publishing
+        run: npm install --global npm@^11
 
       - uses: ruby/setup-ruby@v1
         with:
@@ -135,6 +140,19 @@ jobs:
 
       - name: Publish with provenance
         working-directory: semalume-ts
-        run: npm publish --access public --provenance
-        env:
-          NODE_AUTH_TOKEN: "" # explicit: trusted publishing only, no token
+        run: |
+          if npm view "semalume@$VERSION" version >/dev/null 2>&1; then
+            echo "semalume@$VERSION is already on npm — nothing to publish"
+          else
+            npm publish --access public --provenance
+          fi
+      # The CLI prints only ENEEDAUTH when the registry refuses the exchange;
+      # its debug log carries the registry's reason (an unregistered publisher,
+      # a missing token request, a name already taken).
+      - name: Keep npm's debug log when the upload fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-publish-debug-log
+          path: ~/.npm/_logs
+          if-no-files-found: ignore
