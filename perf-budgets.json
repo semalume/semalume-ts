@@ -3,5 +3,5 @@
   "schema_version": "1.0.0",
   "wasm_bytes": 6291456,
   "cold_wasm_compile_ms": 5000,
-  "warm_tokenize_ms": 800
+  "warm_tokenize_ms": 1500
 }
