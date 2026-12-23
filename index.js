@@ -496,6 +496,14 @@ class Runtime {
     return new Cst(JSON.parse(this.cstJson(input, entry)));
   }
 
+  explainJson(input, offset, themeJson, vocabularyJson, profileJson, entry) {
+    return callWasm(() => this._wasm.explainJson(input, offset, themeJson, vocabularyJson, profileJson, entry));
+  }
+
+  explain(input, offset, themeJson, vocabularyJson, profileJson, entry) {
+    return JSON.parse(this.explainJson(input, offset, themeJson, vocabularyJson, profileJson, entry));
+  }
+
   static renderCss(themeJson, vocabularyJson, profileJson) {
     return callWasm(() => wasmModule().renderCss(themeJson, vocabularyJson, profileJson));
   }

@@ -179,6 +179,26 @@ export interface EmbeddedLanguage {
   grammarJson: string;
   classificationJson: string;
 }
+export interface ExplainToken {
+  offset: number;
+  length: number;
+  role: string;
+  modifiers: string[];
+  language?: string;
+}
+export interface ExplainResult {
+  kind: 'semalume.explain';
+  schema_version: string;
+  language: string;
+  offset: number;
+  text?: string;
+  capture?: string;
+  path?: unknown;
+  binding?: Record<string, unknown> | null;
+  defaulted?: boolean;
+  token: ExplainToken | null;
+  style?: Record<string, unknown>;
+}
 export class Runtime {
   constructor(grammarJson: string, classificationJson: string, language?: string, embedded?: EmbeddedLanguage[]);
   tokenizeJson(input: string, entry?: string): string;
@@ -201,6 +221,8 @@ export class Runtime {
   format(input: string, modelJson?: string, mode?: 'full' | 'range' | 'on-type', start?: number, end?: number, offset?: number, typed?: string, entry?: string): FormatResult;
   cstJson(input: string, entry?: string): string;
   cst(input: string, entry?: string): Cst;
+  explainJson(input: string, offset: number, themeJson?: string, vocabularyJson?: string, profileJson?: string, entry?: string): string;
+  explain(input: string, offset: number, themeJson?: string, vocabularyJson?: string, profileJson?: string, entry?: string): ExplainResult;
   static renderCss(themeJson: string, vocabularyJson: string, profileJson?: string): string;
 }
 

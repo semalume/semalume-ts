@@ -397,6 +397,56 @@ impl Runtime {
         Ok(tree.to_value().to_string())
     }
 
+    #[wasm_bindgen(js_name = explainJson)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn explain_json(
+        &self,
+        input: &str,
+        offset: u32,
+        theme_json: Option<String>,
+        vocabulary_json: Option<String>,
+        profile_json: Option<String>,
+        entry: Option<String>,
+    ) -> Result<String, JsValue> {
+        let mut value = self
+            .lexicon
+            .explain(&self.language, entry.as_deref(), input, offset as usize)
+            .map_err(js_error)?;
+        if let (Some(theme_json), Some(vocabulary_json)) = (theme_json, vocabulary_json) {
+            let (theme, vocabulary, profile) =
+                load_style(&theme_json, &vocabulary_json, profile_json)?;
+            let context = StyleContext {
+                theme: &theme,
+                vocabulary: &vocabulary,
+                profile: profile.as_ref(),
+            };
+            if let Some(token) = value.get("token").filter(|token| !token.is_null()) {
+                let role = token
+                    .get("role")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                let modifiers: Vec<String> = token
+                    .get("modifiers")
+                    .and_then(serde_json::Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(|item| item.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let style = context.resolve(role, &modifiers);
+                if let Some(object) = value.as_object_mut() {
+                    object.insert(
+                        "style".to_string(),
+                        semalume::present::resolved_style_value(&style),
+                    );
+                }
+            }
+        }
+        Ok(value.to_string())
+    }
+
     #[wasm_bindgen(js_name = renderAnsi)]
     pub fn render_ansi(
         &self,
