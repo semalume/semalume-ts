@@ -236,6 +236,11 @@ export class MissingArtifactError extends SemalumeError {}
 export class ChecksumError extends SemalumeError {}
 export class CompatibilityError extends SemalumeError {}
 export class ValidationError extends SemalumeError {}
+export class SchemaError extends SemalumeError {}
+export class NotFoundError extends SemalumeError {}
+export class GrammarError extends SemalumeError {}
+export class InputError extends SemalumeError {}
+export class IoError extends SemalumeError {}
 
 // Cache storage
 export interface BundleStorage {

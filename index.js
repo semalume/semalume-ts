@@ -11,6 +11,76 @@ function wasmModule() {
   return wasm;
 }
 
+const {
+  SemalumeError,
+  MissingArtifactError,
+  ChecksumError,
+  CompatibilityError,
+  ValidationError,
+  SchemaError,
+  NotFoundError,
+  GrammarError,
+  InputError,
+  IoError,
+} = require('./bundle.js');
+
+const ENGINE_ERROR_CLASSES = {
+  checksum_mismatch: ChecksumError,
+  blob_checksum_mismatch: ChecksumError,
+  artifact_checksum_mismatch: ChecksumError,
+  runtime_incompatible: CompatibilityError,
+  vocabulary_version_mismatch: CompatibilityError,
+  artifact_not_installed: MissingArtifactError,
+  json: SchemaError,
+  artifact_kind: SchemaError,
+  unsupported_schema: SchemaError,
+  missing_field: SchemaError,
+  invalid_manifest: SchemaError,
+  unsupported_manifest_schema: SchemaError,
+  invalid_canonical: SchemaError,
+  grammar_pairing: GrammarError,
+  unknown_entry: NotFoundError,
+  unknown_language: NotFoundError,
+  unknown_document: NotFoundError,
+  io: IoError,
+  parse_failed: InputError,
+  invalid_delegate: InputError,
+  invalid_edit: InputError,
+  unsupported_encoding: InputError,
+  version_constraint: InputError,
+  lock_mismatch: InputError,
+  invalid_theme: ValidationError,
+  invalid_lint: ValidationError,
+};
+
+function translateWasmError(thrown) {
+  if (thrown instanceof SemalumeError) return thrown;
+  if (typeof thrown !== 'string') return thrown;
+  let payload;
+  try {
+    payload = JSON.parse(thrown);
+  } catch (_error) {
+    return new SemalumeError(thrown);
+  }
+  if (!payload || typeof payload !== 'object' || !payload.code || !payload.schema_version) {
+    return new SemalumeError(thrown);
+  }
+  const Ctor = ENGINE_ERROR_CLASSES[payload.code] || SemalumeError;
+  return new Ctor(payload.message || thrown, {
+    code: payload.code,
+    details: payload.details,
+    cause: payload,
+  });
+}
+
+function callWasm(fn) {
+  try {
+    return fn();
+  } catch (error) {
+    throw translateWasmError(error);
+  }
+}
+
 // Browser/Worker entry: fetch and initialize the `pkg-web` build (ESM) once.
 // Node callers never need this; the nodejs build loads on first use.
 async function init(options) {
@@ -340,15 +410,17 @@ class Runtime {
           classification_json: entry.classificationJson,
         })))
       : undefined;
-    this._wasm = new (wasmModule().Runtime)(grammarJson, classificationJson, language, embeddedJson);
+    this._wasm = callWasm(
+      () => new (wasmModule().Runtime)(grammarJson, classificationJson, language, embeddedJson)
+    );
   }
 
   tokenizeJson(input, entry) {
-    return this._wasm.tokenizeJson(input, entry);
+    return callWasm(() => this._wasm.tokenizeJson(input, entry));
   }
 
   semanticStreamJson(input, entry) {
-    return this._wasm.semanticStreamJson(input, entry);
+    return callWasm(() => this._wasm.semanticStreamJson(input, entry));
   }
 
   tokenize(input, entry) {
@@ -361,15 +433,15 @@ class Runtime {
   }
 
   renderHtml(input, themeJson, entry) {
-    return this._wasm.renderHtml(input, themeJson, entry);
+    return callWasm(() => this._wasm.renderHtml(input, themeJson, entry));
   }
 
   renderAnsi(input, themeJson, vocabularyJson, mode, entry, profileJson) {
-    return this._wasm.renderAnsi(input, themeJson, vocabularyJson, mode, entry, profileJson);
+    return callWasm(() => this._wasm.renderAnsi(input, themeJson, vocabularyJson, mode, entry, profileJson));
   }
 
   presentJson(input, themeJson, vocabularyJson, profileJson, entry) {
-    return this._wasm.presentJson(input, themeJson, vocabularyJson, profileJson, entry);
+    return callWasm(() => this._wasm.presentJson(input, themeJson, vocabularyJson, profileJson, entry));
   }
 
   present(input, themeJson, vocabularyJson, profileJson, entry) {
@@ -377,23 +449,23 @@ class Runtime {
   }
 
   renderLatex(input, themeJson, vocabularyJson, profileJson, entry) {
-    return this._wasm.renderLatex(input, themeJson, vocabularyJson, profileJson, entry);
+    return callWasm(() => this._wasm.renderLatex(input, themeJson, vocabularyJson, profileJson, entry));
   }
 
   renderPdf(input, themeJson, vocabularyJson, profileJson, entry) {
-    return this._wasm.renderPdf(input, themeJson, vocabularyJson, profileJson, entry);
+    return callWasm(() => this._wasm.renderPdf(input, themeJson, vocabularyJson, profileJson, entry));
   }
 
   renderDocx(input, themeJson, vocabularyJson, profileJson, entry) {
-    return this._wasm.renderDocx(input, themeJson, vocabularyJson, profileJson, entry);
+    return callWasm(() => this._wasm.renderDocx(input, themeJson, vocabularyJson, profileJson, entry));
   }
 
   renderDocxXml(input, themeJson, vocabularyJson, profileJson, entry) {
-    return this._wasm.renderDocxXml(input, themeJson, vocabularyJson, profileJson, entry);
+    return callWasm(() => this._wasm.renderDocxXml(input, themeJson, vocabularyJson, profileJson, entry));
   }
 
   semanticTokensJson(input, encoding = 'utf-16', entry) {
-    return this._wasm.semanticTokensJson(input, encoding, entry);
+    return callWasm(() => this._wasm.semanticTokensJson(input, encoding, entry));
   }
 
   semanticTokens(input, encoding = 'utf-16', entry) {
@@ -401,7 +473,7 @@ class Runtime {
   }
 
   editorTokensJson(input, encoding = 'utf-16', entry) {
-    return this._wasm.editorTokensJson(input, encoding, entry);
+    return callWasm(() => this._wasm.editorTokensJson(input, encoding, entry));
   }
 
   editorTokens(input, encoding = 'utf-16', entry) {
@@ -409,7 +481,7 @@ class Runtime {
   }
 
   formatJson(input, modelJson, mode = 'full', start, end, offset, typed, entry) {
-    return this._wasm.formatJson(input, modelJson, mode, start, end, offset, typed, entry);
+    return callWasm(() => this._wasm.formatJson(input, modelJson, mode, start, end, offset, typed, entry));
   }
 
   format(input, modelJson, mode = 'full', start, end, offset, typed, entry) {
@@ -417,7 +489,7 @@ class Runtime {
   }
 
   cstJson(input, entry) {
-    return this._wasm.cstJson(input, entry);
+    return callWasm(() => this._wasm.cstJson(input, entry));
   }
 
   cst(input, entry) {
@@ -425,7 +497,7 @@ class Runtime {
   }
 
   static renderCss(themeJson, vocabularyJson, profileJson) {
-    return wasmModule().renderCss(themeJson, vocabularyJson, profileJson);
+    return callWasm(() => wasmModule().renderCss(themeJson, vocabularyJson, profileJson));
   }
 }
 

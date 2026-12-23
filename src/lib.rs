@@ -24,8 +24,8 @@ fn load_style(
     Ok((theme, vocabulary, profile))
 }
 
-fn js_error<E: std::fmt::Display>(error: E) -> JsValue {
-    JsValue::from_str(&error.to_string())
+fn js_error<E: Into<semalume::SemalumeError>>(error: E) -> JsValue {
+    JsValue::from_str(&error.into().payload_json())
 }
 
 fn language_or_default(classification_json: &str, language: Option<String>) -> String {
@@ -108,7 +108,11 @@ impl Runtime {
         let loaded = self
             .lexicon
             .language(&self.language)
-            .ok_or_else(|| js_error(format!("unknown language: {}", self.language)))?;
+            .ok_or_else(|| {
+                js_error(semalume::SemalumeError::UnknownLanguage {
+                    language: self.language.clone(),
+                })
+            })?;
         Ok(semalume::semstream::semantic_stream_canonical_json(
             &stream,
             input,
@@ -250,7 +254,11 @@ impl Runtime {
         entry: Option<String>,
     ) -> Result<String, JsValue> {
         let encoding = PositionEncoding::parse(&encoding)
-            .ok_or_else(|| JsValue::from_str(&format!("unsupported encoding: {encoding}")))?;
+            .ok_or_else(|| {
+                js_error(semalume::SemalumeError::UnsupportedEncoding {
+                    encoding: encoding.clone(),
+                })
+            })?;
         let stream = self
             .lexicon
             .tokenize(&self.language, entry.as_deref(), input)
@@ -277,7 +285,11 @@ impl Runtime {
         entry: Option<String>,
     ) -> Result<String, JsValue> {
         let encoding = PositionEncoding::parse(&encoding)
-            .ok_or_else(|| JsValue::from_str(&format!("unsupported encoding: {encoding}")))?;
+            .ok_or_else(|| {
+                js_error(semalume::SemalumeError::UnsupportedEncoding {
+                    encoding: encoding.clone(),
+                })
+            })?;
         let stream = self
             .lexicon
             .tokenize(&self.language, entry.as_deref(), input)
@@ -299,7 +311,12 @@ impl Runtime {
         entry: Option<String>,
     ) -> Result<String, JsValue> {
         let model = match model_json {
-            Some(json) => FormattingModel::from_json(&json).map_err(|error| JsValue::from_str(&error))?,
+            Some(json) => FormattingModel::from_json(&json).map_err(|detail| {
+                js_error(semalume::SemalumeError::InvalidManifest {
+                    kind: "formatting".to_string(),
+                    detail,
+                })
+            })?,
             None => FormattingModel::generic(&self.language),
         };
         let stream = self
@@ -323,7 +340,7 @@ impl Runtime {
             ),
             _ => format_document(&stream, input, &model),
         }
-        .map_err(|error| JsValue::from_str(&error))?;
+        .map_err(|detail| js_error(semalume::SemalumeError::InvalidEdit { detail }))?;
         let formatted = apply_edits(input, &edits);
         let value = serde_json::json!({
             "kind": "semalume.format-edits",
@@ -345,7 +362,11 @@ impl Runtime {
         let loaded = self
             .lexicon
             .language(&self.language)
-            .ok_or_else(|| js_error(format!("unknown language: {}", self.language)))?;
+            .ok_or_else(|| {
+                js_error(semalume::SemalumeError::UnknownLanguage {
+                    language: self.language.clone(),
+                })
+            })?;
         let entry_name = stream.entry.clone();
         let (shape, complete) = match loaded.grammar.artifact.parse_shape(&entry_name, input) {
             Ok(shape) => (Some(shape), true),
