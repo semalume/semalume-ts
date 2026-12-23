@@ -275,6 +275,7 @@ class FormatEdit {
 class FormatResult {
   constructor(payload) {
     this.kind = payload.kind;
+    this.schemaVersion = payload.schema_version;
     this.language = payload.language;
     this.mode = payload.mode;
     this.edits = (payload.edits || []).map((edit) => new FormatEdit(edit));

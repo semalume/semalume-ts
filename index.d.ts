@@ -96,6 +96,7 @@ export class FormatEdit {
 }
 export class FormatResult {
   kind: string;
+  schemaVersion: string;
   language: string;
   mode: string;
   edits: FormatEdit[];
