@@ -7,7 +7,7 @@ const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { spawn } = require('child_process');
 
 const workspace = path.resolve(__dirname, '../..');
 const root = workspace;
@@ -92,9 +92,9 @@ const server = http.createServer((request, response) => {
 });
 
 function runChrome(url) {
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'semalume-browser-'));
-  try {
-    const result = spawnSync(
+  return new Promise((resolve, reject) => {
+    const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'semalume-browser-'));
+    const child = spawn(
       browser,
       [
         '--headless=new',
@@ -106,25 +106,52 @@ function runChrome(url) {
         '--dump-dom',
         url,
       ],
-      { encoding: 'utf8', timeout: 60000 }
+      { stdio: ['ignore', 'pipe', 'pipe'] }
     );
-    return result;
-  } finally {
-    fs.rmSync(profile, { recursive: true, force: true });
-  }
+    let output = '';
+    child.stdout.on('data', (chunk) => {
+      output += chunk.toString('utf8');
+    });
+    child.stderr.on('data', (chunk) => {
+      output += chunk.toString('utf8');
+    });
+    const timer = setTimeout(() => child.kill('SIGKILL'), 60000);
+    child.on('error', (error) => {
+      clearTimeout(timer);
+      resolve({ error, output, profile });
+    });
+    child.on('close', (code, signal) => {
+      clearTimeout(timer);
+      resolve({ code, signal, output, profile });
+    });
+  });
 }
 
-server.listen(0, '127.0.0.1', () => {
+function cleanupProfile(profile) {
+  fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+}
+
+async function main() {
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
-  const result = runChrome(`http://127.0.0.1:${port}/`);
-  server.close();
-  const output = `${result.stdout || ''}${result.stderr || ''}`;
-  if (result.error) throw result.error;
-  if (result.status !== 0) {
-    throw new Error(`browser exited ${result.status}: ${output.slice(0, 2000)}`);
+  let result;
+  try {
+    result = await runChrome(`http://127.0.0.1:${port}/`);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
   }
-  if (!output.includes('data-result="PASS"')) {
-    throw new Error(`browser wasm check failed: ${output.slice(0, 2000)}`);
+  cleanupProfile(result.profile);
+  if (result.error) throw result.error;
+  if (result.code !== 0) {
+    throw new Error(`browser exited ${result.code}/${result.signal}: ${result.output.slice(0, 2000)}`);
+  }
+  if (!result.output.includes('data-result="PASS"')) {
+    throw new Error(`browser wasm check failed: ${result.output.slice(0, 2000)}`);
   }
   console.log('browser wasm loading: all passed');
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
 });
