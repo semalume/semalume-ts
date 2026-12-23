@@ -59,13 +59,15 @@ if (!invalidStream.reconstructs(invalidUtf8Text)) {
 
 const formatFixture = JSON.parse(read('grammars/conformance/format-result.json'));
 for (const vector of formatFixture.vectors) {
+  const raw = JSON.parse(jsonRuntime.formatJson(vector.input, jsonFormatModel));
   const result = jsonRuntime.format(vector.input, jsonFormatModel);
   if (result.formatted !== vector.formatted) throw new Error(`format vector ${vector.name}`);
   if (result.edits.length !== vector.edit_count) throw new Error(`format edit count ${vector.name}`);
+  if (result.schemaVersion !== raw.schema_version) throw new Error(`format schemaVersion ${vector.name}`);
   for (const field of formatFixture.profile.result_fields) {
-    if (!(field in result)) throw new Error(`format result lacks ${field}`);
+    if (!(field in raw)) throw new Error(`format result lacks ${field}`);
   }
-  for (const edit of result.edits) {
+  for (const edit of raw.edits) {
     for (const field of formatFixture.profile.edit_fields) {
       if (!(field in edit)) throw new Error(`format edit lacks ${field}`);
     }
