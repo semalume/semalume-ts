@@ -1,6 +1,6 @@
 [package]
 name = "semalume-ts"
-version = "0.1.16"
+version = "0.1.18"
 edition = "2021"
 description = "WebAssembly runtime bindings for Semalume"
 license = "BSD-2-Clause"
