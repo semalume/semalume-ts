@@ -8,6 +8,8 @@
     "index.js",
     "index.d.ts",
     "bundle.js",
+    "pkg-web",
+    "web.mjs",
     "cache.js",
     "canonical.js",
     "editor.js",
@@ -18,8 +20,10 @@
     "pkg"
   ],
   "scripts": {
-    "build:wasm": "cargo build --release --target wasm32-unknown-unknown && wasm-bindgen --target nodejs --out-dir pkg target/wasm32-unknown-unknown/release/semalume_ts.wasm",
-    "test": "node test/runtime.test.cjs && node test/bundle.test.cjs && node test/register.test.cjs && node test/worker.test.cjs && node test/editor.test.cjs && node test/integration.test.cjs"
+    "build:wasm": "npm run build:wasm:node && npm run build:wasm:web",
+    "test": "node test/runtime.test.cjs && node test/bundle.test.cjs && node test/register.test.cjs && node test/worker.test.cjs && node test/editor.test.cjs && node test/integration.test.cjs && node test/web.test.cjs",
+    "build:wasm:node": "cargo build --release --target wasm32-unknown-unknown && wasm-bindgen --target nodejs --out-dir pkg target/wasm32-unknown-unknown/release/semalume_ts.wasm",
+    "build:wasm:web": "wasm-bindgen --target web --out-dir pkg-web target/wasm32-unknown-unknown/release/semalume_ts.wasm && node -e \"require('fs').writeFileSync('pkg-web/package.json', JSON.stringify({ type: 'module' }) + '\\n')\""
   },
   "license": "BSD-2-Clause",
   "repository": {

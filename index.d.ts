@@ -207,6 +207,9 @@ export class Runtime {
 export const RUNTIME_VERSION: string;
 
 // Canonical JSON and SHA-256 helpers
+/** Browser/Worker entry: fetch and initialize the pkg-web wasm build (idempotent). */
+export function init(options?: unknown): Promise<typeof import("./index")>;
+
 export function canonicalJson(value: unknown): string;
 export function canonicalString(value: string): string;
 export function bytesToText(value: string | Uint8Array | ArrayBuffer): string;

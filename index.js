@@ -1,6 +1,33 @@
 'use strict';
 
-const wasm = require('./pkg/semalume_ts.js');
+// The wasm module is resolved lazily so the same facade serves Node (the
+// nodejs target loads synchronously) and browsers/Workers (the web target is
+// fetched and initialized through `init()` before the first call).
+let wasm = null;
+let wasmInit = null;
+
+function wasmModule() {
+  if (!wasm) wasm = require('./pkg/semalume_ts.js');
+  return wasm;
+}
+
+// Browser/Worker entry: fetch and initialize the `pkg-web` build (ESM) once.
+// Node callers never need this; the nodejs build loads on first use.
+async function init(options) {
+  if (wasm) return module.exports;
+  if (!wasmInit) {
+    wasmInit = (async () => {
+      if (typeof WebAssembly === 'undefined') {
+        throw new Error('WebAssembly is unavailable in this runtime');
+      }
+      const mod = await import('./pkg-web/semalume_ts.js');
+      await mod.default(options);
+      wasm = mod;
+    })();
+  }
+  await wasmInit;
+  return module.exports;
+}
 
 function utf8Length(text) {
   if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(text).length;
@@ -313,7 +340,7 @@ class Runtime {
           classification_json: entry.classificationJson,
         })))
       : undefined;
-    this._wasm = new wasm.Runtime(grammarJson, classificationJson, language, embeddedJson);
+    this._wasm = new (wasmModule().Runtime)(grammarJson, classificationJson, language, embeddedJson);
   }
 
   tokenizeJson(input, entry) {
@@ -398,7 +425,7 @@ class Runtime {
   }
 
   static renderCss(themeJson, vocabularyJson, profileJson) {
-    return wasm.renderCss(themeJson, vocabularyJson, profileJson);
+    return wasmModule().renderCss(themeJson, vocabularyJson, profileJson);
   }
 }
 
@@ -412,6 +439,7 @@ const editor = require('./editor.js');
 const version = require('./version.js');
 
 module.exports = {
+  init,
   Runtime,
   Token,
   TokenStream,
