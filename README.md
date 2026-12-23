@@ -1,7 +1,8 @@
 # semalume-ts
 
-TypeScript/JavaScript runtime for Semalume — wasm-backed (wasm-bindgen, Node target) compiled
-package loader, semantic tokenizer, theme/presentation backends, and formatter.
+TypeScript/JavaScript runtime for Semalume — wasm-backed (wasm-bindgen; a Node target and a
+browser/web target are both shipped) compiled package loader, semantic tokenizer,
+theme/presentation backends, and formatter.
 
 ## Build & test
 
@@ -36,6 +37,25 @@ compile to complete `semalume.theme` packages, so a flavor theme is passed direc
 Classes: `Runtime`, `Token`, `TokenStream`, `StreamDiagnostic`, `SourceIdentity`, `Provenance`,
 `SemanticStream`, `TokenLegend`, `SemanticTokens`, `EditorTokens`, `FormatEdit`, `FormatResult`,
 `PresentationStyle`, `ThemeRef`, `ProfileRef`, `PresentationSpan`, `Presentation`, `CstNode`, `Cst`.
+
+## Browser and Worker usage
+
+The package ships the wasm-bindgen `web` build under `pkg-web/`; initialize it once, then use
+the same facade from a browser module or a dedicated Worker. The wrapper fetches
+`pkg-web/semalume_ts_bg.wasm` relative to its own URL, so no bundler-specific loader is needed
+(bundlers just need to copy `pkg-web/*` as assets):
+
+```js
+// browser / worker (ESM)
+import semalume, { createRuntime } from "semalume/web.mjs";
+
+const runtime = await createRuntime(grammarJson, classificationJson);
+runtime.tokenize('{"a": 1}');
+```
+
+`init(options)` is exported from the CommonJS entry too (for bundlers that prefer the CJS
+facade), and is idempotent: calling it after initialization returns the same facade. Node
+callers never need it — the nodejs build loads synchronously on first use.
 
 Runtime methods: `tokenize`, `tokenizeJson`, `renderHtml`, `renderAnsi`, `presentJson`,
 `renderLatex`, `renderPdf` (Uint8Array), `renderDocx` (Uint8Array), `renderDocxXml`,
