@@ -5,7 +5,7 @@
 // malformed input, and formatter idempotence on fixture text.
 const fs = require('fs');
 const path = require('path');
-const { Runtime } = require('../index.js');
+const { Runtime, NotFoundError, InputError } = require('../index.js');
 
 const root = path.resolve(__dirname, '../..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
@@ -52,6 +52,50 @@ const invalidStream = jsonRuntime.tokenize(invalidUtf8Text);
 if (!invalidStream.reconstructs(invalidUtf8Text)) {
   throw new Error('replacement-character input does not reconstruct');
 }
+
+const formatFixture = JSON.parse(read('grammars/conformance/format-result.json'));
+for (const vector of formatFixture.vectors) {
+  const result = jsonRuntime.format(vector.input, jsonFormatModel);
+  if (result.formatted !== vector.formatted) throw new Error(`format vector ${vector.name}`);
+  if (result.edits.length !== vector.edit_count) throw new Error(`format edit count ${vector.name}`);
+  for (const field of formatFixture.profile.result_fields) {
+    if (!(field in result)) throw new Error(`format result lacks ${field}`);
+  }
+  for (const edit of result.edits) {
+    for (const field of formatFixture.profile.edit_fields) {
+      if (!(field in edit)) throw new Error(`format edit lacks ${field}`);
+    }
+  }
+}
+
+const errorFixture = JSON.parse(read('grammars/conformance/engine-errors.json'));
+const errorVectors = Object.fromEntries(errorFixture.vectors.map((vector) => [vector.code, vector]));
+function expectEngineError(action, code, expectedClass) {
+  let caught = null;
+  try {
+    action();
+  } catch (error) {
+    caught = error;
+  }
+  if (!(caught instanceof expectedClass)) throw new Error(`expected typed ${code} error`);
+  if (caught.code !== code) throw new Error(`expected code ${code}`);
+  for (const field of errorFixture.profile.payload_fields) {
+    if (!(field in caught.cause)) throw new Error(`error payload lacks ${field}`);
+  }
+  for (const [key, value] of Object.entries(errorVectors[code].details)) {
+    if (caught.details[key] !== value) throw new Error(`error details mismatch for ${code}.${key}`);
+  }
+}
+expectEngineError(
+  () => jsonRuntime.tokenize('{"a": 1}', 'no_such_entry'),
+  'unknown_entry',
+  NotFoundError
+);
+expectEngineError(
+  () => jsonRuntime.semanticTokens('{"a": 1}', 'utf-7'),
+  'unsupported_encoding',
+  InputError
+);
 
 const htmlArtifacts = artifact('html');
 const jsArtifacts = artifact('javascript');
