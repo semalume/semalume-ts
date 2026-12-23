@@ -1,8 +1,10 @@
 'use strict';
 
-// Canonical JSON (SML 9 clause 10): sorted keys, no insignificant whitespace,
-// raw UTF-8, no floating-point numbers; and SHA-256 helpers shared by the Node
-// (node:crypto) and browser (Web Crypto) code paths.
+// Canonical JSON (SML 9 clause 10): keys sorted by Unicode code point, no
+// insignificant whitespace, raw UTF-8 strings (lone surrogates rejected),
+// integers within the IEEE-754 safe range only (no floats); and SHA-256
+// helpers shared by the Node (node:crypto) and browser (Web Crypto) code
+// paths. Shared golden vectors: grammars/conformance/canonical-json.json.
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8');
@@ -41,14 +43,23 @@ function canonicalString(value) {
         if (code < 0x20) {
           out += '\\u' + code.toString(16).padStart(4, '0');
         } else if (code >= 0xd800 && code <= 0xdfff) {
-          // Escaped lone surrogate: raw UTF-8 cannot represent it.
-          out += '\\u' + code.toString(16).padStart(4, '0');
+          throw new TypeError('canonical JSON strings must be valid Unicode scalar values');
         } else {
           out += ch;
         }
     }
   }
   return out + '"';
+}
+
+function compareCodePoints(left, right) {
+  const leftPoints = Array.from(left, (ch) => ch.codePointAt(0));
+  const rightPoints = Array.from(right, (ch) => ch.codePointAt(0));
+  const length = Math.min(leftPoints.length, rightPoints.length);
+  for (let index = 0; index < length; index += 1) {
+    if (leftPoints[index] !== rightPoints[index]) return leftPoints[index] - rightPoints[index];
+  }
+  return leftPoints.length - rightPoints.length;
 }
 
 function canonicalJson(value) {
@@ -59,6 +70,9 @@ function canonicalJson(value) {
     if (!Number.isFinite(value) || !Number.isInteger(value)) {
       throw new TypeError('canonical JSON does not permit non-integer numbers');
     }
+    if (!Number.isSafeInteger(value)) {
+      throw new TypeError('canonical JSON requires integers within the safe range');
+    }
     return String(value);
   }
   if (kind === 'string') return canonicalString(value);
@@ -68,7 +82,7 @@ function canonicalJson(value) {
   if (kind === 'object') {
     const keys = Object.keys(value)
       .filter((key) => value[key] !== undefined)
-      .sort();
+      .sort(compareCodePoints);
     return '{' + keys.map((key) => canonicalString(key) + ':' + canonicalJson(value[key])).join(',') + '}';
   }
   throw new TypeError('unsupported value in canonical JSON: ' + kind);
