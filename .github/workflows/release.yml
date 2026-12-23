@@ -8,6 +8,8 @@ on:
         type: string
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -31,7 +33,33 @@ jobs:
           cargo install wasm-bindgen-cli --version 0.2.130 || true
           npm run build:wasm
           npm pack
+      - name: Export dependency-graph SBOM
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh api "repos/${GITHUB_REPOSITORY}/dependency-graph/sbom" --jq .sbom > "$RUNNER_TEMP/sbom.spdx.json" 2>/dev/null; then
+            cp "$RUNNER_TEMP/sbom.spdx.json" semalume-ts.spdx.json
+            echo "exported semalume-ts.spdx.json"
+          else
+            echo "::notice::dependency-graph SBOM is unavailable for this repository"
+          fi
+      - name: Generate release checksums
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          sha256sum "semalume-${VERSION}.tgz" > SHA256SUMS
+          cat SHA256SUMS
+      - name: Attest npm package tarball
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: semalume-*.tgz
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "v${{ inputs.version }}" semalume-${{ inputs.version }}.tgz --title "v${{ inputs.version }}" --notes "Patch release ${{ inputs.version }}"
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          assets=("semalume-${VERSION}.tgz" SHA256SUMS)
+          if [ -f semalume-ts.spdx.json ]; then assets+=(semalume-ts.spdx.json); fi
+          gh release create "v${VERSION}" "${assets[@]}" --title "v${VERSION}" --notes "Patch release ${VERSION}"
