@@ -40,7 +40,11 @@ if (JSON.stringify(roles(lfStream)) !== JSON.stringify(roles(crlfStream))) {
 const malformed = '{"a": [1, 2, }';
 const malformedStream = jsonRuntime.tokenize(malformed);
 if (!malformedStream.reconstructs(malformed)) throw new Error('malformed stream does not reconstruct');
-if (!malformedStream.errors().some((diagnostic) => diagnostic.code === 'parse-recovery')) {
+if (
+  !malformedStream.diagnostics.some(
+    (diagnostic) => diagnostic.code === 'parse-recovery' && diagnostic.isWarning
+  )
+) {
   throw new Error('malformed input must report parse-recovery diagnostics');
 }
 const jsonFormatModel = read('build/artifacts/formatting/json.smlf.json');
