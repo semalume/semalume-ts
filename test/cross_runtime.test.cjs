@@ -37,7 +37,7 @@ if (JSON.stringify(roles(lfStream)) !== JSON.stringify(roles(crlfStream))) {
   throw new Error('CRLF/LF role mismatch');
 }
 
-const malformed = '{"a": ';
+const malformed = '{"a": [1, 2, }';
 const malformedStream = jsonRuntime.tokenize(malformed);
 if (!malformedStream.reconstructs(malformed)) throw new Error('malformed stream does not reconstruct');
 if (!malformedStream.errors().some((diagnostic) => diagnostic.code === 'parse-recovery')) {
