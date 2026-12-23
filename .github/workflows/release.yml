@@ -28,6 +28,7 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           ruby -e 's = File.read("Cargo.toml").sub(/^version = "[^"]+"/, "version = \"#{ENV["VERSION"]}\""); File.write("Cargo.toml", s)'
+          ruby -e 's = File.read("Cargo.lock").sub(/(name = "semalume-ts"\nversion = ")[^"]+"/, "\\1#{ENV["VERSION"]}"); File.write("Cargo.lock", s)'
           ruby -rjson -e 'p = "package.json"; d = JSON.parse(File.read(p)); d["version"] = ENV["VERSION"]; File.write(p, JSON.pretty_generate(d) + "\n")'
           ruby -e 's = File.read("version.js").sub(/RUNTIME_VERSION = \x27[^\x27]+\x27/, "RUNTIME_VERSION = \x27#{ENV["VERSION"]}\x27"); File.write("version.js", s)'
           cargo install wasm-bindgen-cli --version 0.2.130 || true
@@ -54,6 +55,19 @@ jobs:
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: semalume-*.tgz
+      - name: Tag the release with stamped version files
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          grep -q "^version = \"${VERSION}\"" Cargo.toml
+          grep -q "\"version\": \"${VERSION}\"" package.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.toml Cargo.lock package.json version.js
+          git commit -m "Release v${VERSION}"
+          git tag "v${VERSION}"
+          git push origin "refs/tags/v${VERSION}"
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -62,4 +76,4 @@ jobs:
           set -euo pipefail
           assets=("semalume-${VERSION}.tgz" SHA256SUMS)
           if [ -f semalume-ts.spdx.json ]; then assets+=(semalume-ts.spdx.json); fi
-          gh release create "v${VERSION}" "${assets[@]}" --title "v${VERSION}" --notes "Patch release ${VERSION}"
+          gh release create "v${VERSION}" "${assets[@]}" --verify-tag --title "v${VERSION}" --notes "Patch release ${VERSION}"
