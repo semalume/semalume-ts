@@ -9,7 +9,7 @@ theme/presentation backends, and formatter.
 ```sh
 # requires the wasm32-unknown-unknown Rust target
 npm run build:wasm
-npm test
+npm test   # includes WASM size + startup/latency budgets (perf-budgets.json)
 ```
 
 ## Usage
