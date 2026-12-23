@@ -58,6 +58,36 @@ class ValidationError extends SemalumeError {
   }
 }
 
+class SchemaError extends SemalumeError {
+  constructor(message, options = {}) {
+    super(message, { code: 'invalid_schema', ...options });
+  }
+}
+
+class NotFoundError extends SemalumeError {
+  constructor(message, options = {}) {
+    super(message, { code: 'not_found', ...options });
+  }
+}
+
+class GrammarError extends SemalumeError {
+  constructor(message, options = {}) {
+    super(message, { code: 'grammar_pairing', ...options });
+  }
+}
+
+class InputError extends SemalumeError {
+  constructor(message, options = {}) {
+    super(message, { code: 'invalid_input', ...options });
+  }
+}
+
+class IoError extends SemalumeError {
+  constructor(message, options = {}) {
+    super(message, { code: 'io', ...options });
+  }
+}
+
 function parseVersionString(version, label = 'version') {
   const match = /^([0-9]+)\.([0-9]+)\.([0-9]+)$/.exec(String(version === undefined || version === null ? '' : version).trim());
   if (!match) {
@@ -1433,6 +1463,11 @@ module.exports = {
   ChecksumError,
   CompatibilityError,
   ValidationError,
+  SchemaError,
+  NotFoundError,
+  GrammarError,
+  InputError,
+  IoError,
   parseVersionString,
   compareVersions,
   parseVersionConstraint,

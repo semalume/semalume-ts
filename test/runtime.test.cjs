@@ -1,7 +1,12 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { Runtime } = require('../index.js');
+const {
+  Runtime,
+  SemalumeError,
+  NotFoundError,
+  InputError,
+} = require('../index.js');
 const root = path.resolve(__dirname, '../..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 const grammar = read('build/artifacts/languages/json/json.parg.json');
@@ -9,6 +14,29 @@ const classification = read('build/artifacts/languages/json/json.smls.json');
 const theme = read('build/artifacts/themes/example-flavor.smlt.json');
 const vocabulary = read('grammars/vocabulary/semalume-vocabulary.json');
 const runtime = new Runtime(grammar, classification);
+let unknownEntryError = null;
+try {
+  runtime.tokenize('{"a": 1}', 'no_such_entry');
+} catch (error) {
+  unknownEntryError = error;
+}
+if (!(unknownEntryError instanceof NotFoundError) || !(unknownEntryError instanceof SemalumeError)) {
+  throw new Error('typed unknown-entry error class');
+}
+if (unknownEntryError.code !== 'unknown_entry') throw new Error('unknown-entry code');
+if (unknownEntryError.details.entry !== 'no_such_entry') throw new Error('unknown-entry details');
+if (!unknownEntryError.cause || unknownEntryError.cause.schema_version !== '1.0.0') {
+  throw new Error('unknown-entry payload');
+}
+let encodingError = null;
+try {
+  runtime.semanticTokens('{"a": 1}', 'utf-7');
+} catch (error) {
+  encodingError = error;
+}
+if (!(encodingError instanceof InputError) || encodingError.code !== 'unsupported_encoding') {
+  throw new Error('typed unsupported-encoding error');
+}
 const stream = runtime.tokenize('{"a": 1}');
 if (stream.tokens.length !== 6 || stream.tokens[1].role !== 'entity.name.label') throw new Error('token parity');
 if (!stream.canonicalJson.startsWith('{"diagnostics":[]')) throw new Error('canonical json');
