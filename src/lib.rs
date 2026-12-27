@@ -99,6 +99,28 @@ impl Runtime {
         Ok(stream.canonical_json())
     }
 
+    #[wasm_bindgen(js_name = precompile)]
+    pub fn precompile(&self) -> u32 {
+        self.lexicon.precompile() as u32
+    }
+
+    #[wasm_bindgen(js_name = tokenizeBatchJson)]
+    pub fn tokenize_batch_json(
+        &self,
+        inputs: Vec<String>,
+        entry: Option<String>,
+    ) -> Result<Vec<String>, JsValue> {
+        let requests: Vec<(&str, Option<&str>, &str)> = inputs
+            .iter()
+            .map(|input| (self.language.as_str(), entry.as_deref(), input.as_str()))
+            .collect();
+        self.lexicon
+            .tokenize_batch(&requests)
+            .into_iter()
+            .map(|stream| stream.map(|stream| stream.canonical_json()).map_err(js_error))
+            .collect()
+    }
+
     #[wasm_bindgen(js_name = semanticStreamJson)]
     pub fn semantic_stream_json(&self, input: &str, entry: Option<String>) -> Result<String, JsValue> {
         let stream = self
