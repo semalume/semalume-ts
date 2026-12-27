@@ -45,3 +45,24 @@ for (const vector of fixture.vectors) {
 }
 
 console.log(`token-stream parity: all ${fixture.vectors.length} vectors passed`);
+
+const preparedRuntime = new Runtime(read('json', 'parg'), read('json', 'smls'), 'json');
+const prepared = preparedRuntime.precompile();
+assert.ok(prepared > 0, `precompile prepared plans: ${prepared}`);
+assert.strictEqual(preparedRuntime.precompile(), prepared, 'precompile must be idempotent');
+const batchInputs = [
+  '{"a": [1, true, null], "b": "x\\n"}',
+  '{"nested": {"a": [{"b": 1}, {"c": 2}]}}',
+  '{"unicode": "é😀", "empty": []}',
+  '{"a": 1} garbage',
+  '{"unterminated": [1, 2,',
+];
+const batch = preparedRuntime.tokenizeBatch(batchInputs);
+assert.strictEqual(batch.length, batchInputs.length, `batch length ${batch.length}`);
+batchInputs.forEach((input, index) => {
+  const expected = preparedRuntime.tokenize(input);
+  assert.strictEqual(batch[index].canonicalJson, expected.canonicalJson, `batch parity failed at ${index}`);
+  assert.ok(batch[index].reconstructs(input), `batch reconstruct failed at ${index}`);
+});
+console.log(`runtime precompile/batch: ${prepared} prepared plans, ${batch.length} batch streams`);
+

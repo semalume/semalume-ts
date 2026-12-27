@@ -420,6 +420,18 @@ class Runtime {
     return callWasm(() => this._wasm.tokenizeJson(input, entry));
   }
 
+  precompile() {
+    return callWasm(() => this._wasm.precompile());
+  }
+
+  tokenizeBatchJson(inputs, entry) {
+    return callWasm(() => this._wasm.tokenizeBatchJson(inputs, entry));
+  }
+
+  tokenizeBatch(inputs, entry) {
+    return this.tokenizeBatchJson(inputs, entry).map((raw) => new TokenStream(JSON.parse(raw), raw));
+  }
+
   semanticStreamJson(input, entry) {
     return callWasm(() => this._wasm.semanticStreamJson(input, entry));
   }
