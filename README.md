@@ -57,10 +57,11 @@ runtime.tokenize('{"a": 1}');
 facade), and is idempotent: calling it after initialization returns the same facade. Node
 callers never need it — the nodejs build loads synchronously on first use.
 
-Runtime methods: `tokenize`, `tokenizeJson`, `renderHtml`, `renderAnsi`, `presentJson`,
-`renderLatex`, `renderPdf` (Uint8Array), `renderDocx` (Uint8Array), `renderDocxXml`,
-`semanticTokensJson(input, encoding)`, `editorTokensJson(input, encoding)`,
-`formatJson(input, modelJson, mode, start, end, offset, typed, entry)`; static `renderCss`.
+Runtime methods: `tokenize`, `tokenizeJson`, `tokenizeBatch`, `tokenizeBatchJson`, `precompile`,
+`renderHtml`, `renderAnsi`, `presentJson`, `renderLatex`, `renderPdf` (Uint8Array),
+`renderDocx` (Uint8Array), `renderDocxXml`, `semanticTokensJson(input, encoding)`,
+`editorTokensJson(input, encoding)`, `formatJson(input, modelJson, mode, start, end, offset, typed, entry)`;
+static `renderCss`.
 Legend and encodings: UTF-8 / UTF-16 / UTF-32 semantic tokens.
 
 Typed result methods (no raw hash access): `semanticStream(input, entry)` → `SemanticStream`
