@@ -179,6 +179,7 @@ export interface EmbeddedLanguage {
   language: string;
   grammarJson: string;
   classificationJson: string;
+  compiledPlanJson?: string;
 }
 export interface ExplainToken {
   offset: number;
@@ -201,7 +202,7 @@ export interface ExplainResult {
   style?: Record<string, unknown>;
 }
 export class Runtime {
-  constructor(grammarJson: string, classificationJson: string, language?: string, embedded?: EmbeddedLanguage[]);
+  constructor(grammarJson: string, classificationJson: string, language?: string, embedded?: EmbeddedLanguage[], compiledPlanJson?: string);
   tokenizeJson(input: string, entry?: string): string;
   semanticStreamJson(input: string, entry?: string): string;
   tokenize(input: string, entry?: string): TokenStream;
@@ -362,7 +363,7 @@ export interface BundleLanguageHandle {
   package: Record<string, unknown>;
   grammar: Record<string, unknown>;
   semantics: Record<string, unknown>;
-  texts: { package: string; grammar: string; semantics: string };
+  texts: { package: string; grammar: string; semantics: string; compiled?: string };
   embedded: string[];
   embeddedEntries: EmbeddedLanguage[];
   runtime: Runtime;

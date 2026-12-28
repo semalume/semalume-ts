@@ -56,12 +56,18 @@ impl Runtime {
         classification_json: &str,
         language: Option<String>,
         embedded_json: Option<String>,
+        compiled_plan_json: Option<String>,
     ) -> Result<Runtime, JsValue> {
         let language = language_or_default(classification_json, language);
         let mut lexicon = Lexicon::new();
         lexicon
             .load_language_from_json(&language, grammar_json, classification_json)
             .map_err(js_error)?;
+        if let Some(json) = compiled_plan_json {
+            if !json.trim().is_empty() {
+                lexicon.load_compiled_plan_json(&json).map_err(js_error)?;
+            }
+        }
         if let Some(json) = embedded_json {
             if !json.trim().is_empty() {
                 let entries: Vec<serde_json::Value> =
@@ -83,6 +89,14 @@ impl Runtime {
                         lexicon
                             .load_language_from_json(lang, grammar, classification)
                             .map_err(js_error)?;
+                    }
+                    if let Some(compiled) = entry
+                        .get("compiled_plan_json")
+                        .and_then(serde_json::Value::as_str)
+                    {
+                        if !compiled.trim().is_empty() {
+                            lexicon.load_compiled_plan_json(compiled).map_err(js_error)?;
+                        }
                     }
                 }
             }
