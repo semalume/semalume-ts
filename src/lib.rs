@@ -42,6 +42,20 @@ fn language_or_default(classification_json: &str, language: Option<String>) -> S
     })
 }
 
+fn load_compiled_plan_json(
+    lexicon: &mut Lexicon,
+    json: &str,
+) -> Result<(), semalume::SemalumeError> {
+    let plan = semalume::compiled::CompiledPlan::from_json(json).map_err(|detail| {
+        semalume::SemalumeError::InvalidManifest {
+            kind: "semalume.compiled-plan".to_string(),
+            detail,
+        }
+    })?;
+    lexicon.register_compiled_plan(plan);
+    Ok(())
+}
+
 #[wasm_bindgen]
 pub struct Runtime {
     lexicon: Lexicon,
@@ -65,7 +79,7 @@ impl Runtime {
             .map_err(js_error)?;
         if let Some(json) = compiled_plan_json {
             if !json.trim().is_empty() {
-                lexicon.load_compiled_plan_json(&json).map_err(js_error)?;
+                load_compiled_plan_json(&mut lexicon, &json).map_err(js_error)?;
             }
         }
         if let Some(json) = embedded_json {
@@ -95,7 +109,7 @@ impl Runtime {
                         .and_then(serde_json::Value::as_str)
                     {
                         if !compiled.trim().is_empty() {
-                            lexicon.load_compiled_plan_json(compiled).map_err(js_error)?;
+                            load_compiled_plan_json(&mut lexicon, compiled).map_err(js_error)?;
                         }
                     }
                 }
