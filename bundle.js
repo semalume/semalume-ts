@@ -617,16 +617,26 @@ class ArtifactLoader {
     const key = `${ref.kind}:${ref.id}:${ref.version}`;
     if (this._roles.has(key)) return this._roles.get(key);
     const promise = (async () => {
-      const [pkg, grammar, semantics] = await Promise.all([
+      const hasCompiled = Boolean(
+        (ref.files && ref.files.compiled) ||
+        (ref.urls && ref.urls.compiled) ||
+        (ref.file_sha256 && ref.file_sha256.compiled)
+      );
+      const [pkg, grammar, semantics, compiled] = await Promise.all([
         this._loadRole(ref, 'package'),
         this._loadRole(ref, 'grammar'),
         this._loadRole(ref, 'semantics'),
+        hasCompiled ? this._loadRole(ref, 'compiled') : Promise.resolve(null),
       ]);
-      return {
+      const roles = {
         package: { parsed: pkg.parsed, text: pkg.text, source: pkg.source },
         grammar: { parsed: grammar.parsed, text: grammar.text, source: grammar.source },
         semantics: { parsed: semantics.parsed, text: semantics.text, source: semantics.source },
       };
+      if (compiled) {
+        roles.compiled = { parsed: compiled.parsed, text: compiled.text, source: compiled.source };
+      }
+      return roles;
     })();
     this._roles.set(key, promise);
     promise.catch(() => {
@@ -683,9 +693,77 @@ class ArtifactLoader {
     if (role === 'package') return this._verifyPackage(ref, text);
     if (role === 'grammar') return this._verifyGrammar(ref, text);
     if (role === 'semantics') return this._verifySemantics(ref, text);
+    if (role === 'compiled') return this._verifyCompiledPlan(ref, text);
     if (role === 'theme') return this._verifyTheme(ref, text);
     if (role === 'formatting') return this._verifyFormatting(ref, text);
     throw new TypeError(`unknown artifact role: ${role}`);
+  }
+
+  async _verifyCompiledPlan(ref, text) {
+    const plan = parseJsonText(text, `${ref.id}@${ref.version} (compiled)`);
+    if (plan.kind !== 'semalume.compiled-plan') {
+      throw new ValidationError(
+        `compiled plan for ${ref.id}@${ref.version} has unexpected kind ${JSON.stringify(plan.kind)}`
+      );
+    }
+    if (typeof plan.schema_version !== 'string') {
+      throw new ValidationError(`compiled plan for ${ref.id}@${ref.version} is missing schema_version`);
+    }
+    checkSchemaVersion(`compiled plan ${ref.id} ${ref.version}`, plan.schema_version, this.supportedSchemaMajors);
+    if (plan.plan_format_version !== 1) {
+      throw new CompatibilityError(
+        `compiled plan for ${ref.id}@${ref.version} has unsupported format version ${JSON.stringify(plan.plan_format_version)}`,
+        { details: { language: ref.id, version: ref.version } }
+      );
+    }
+    if (!isSha256(plan.checksum)) {
+      throw new ValidationError(
+        `compiled plan for ${ref.id}@${ref.version} has an invalid checksum`
+      );
+    }
+    const without = {};
+    for (const key of Object.keys(plan)) {
+      if (key !== 'checksum') without[key] = plan[key];
+    }
+    const computed = 'sha256:' + (await sha256Hex(canonicalJson(without)));
+    if (computed !== plan.checksum) {
+      throw new ChecksumError(
+        `checksum mismatch for ${ref.id}@${ref.version} (compiled plan): stored ${plan.checksum}, computed ${computed}`,
+        { details: { expected: plan.checksum, computed } }
+      );
+    }
+    if (plan.main_language !== ref.id) {
+      throw new ValidationError(
+        `compiled plan for ${ref.id}@${ref.version} declares main_language ${JSON.stringify(plan.main_language)}`
+      );
+    }
+    const languages = Array.isArray(plan.languages) ? plan.languages : [];
+    if (!languages.some((item) => item && item.id === ref.id)) {
+      throw new ValidationError(
+        `compiled plan for ${ref.id}@${ref.version} does not contain language ${ref.id}`
+      );
+    }
+    const sources = Array.isArray(plan.sources) ? plan.sources : [];
+    const source = sources.find((item) => item && item.language === ref.id);
+    if (!source) {
+      throw new ValidationError(
+        `compiled plan for ${ref.id}@${ref.version} is missing source provenance`
+      );
+    }
+    const checks = [
+      ['semantics_checksum', ref.checksum],
+      ['grammar_checksum', ref.grammar_checksum],
+      ['source_hash', ref.source_hash],
+    ];
+    for (const [field, expected] of checks) {
+      if (expected !== undefined && source[field] !== expected) {
+        throw new ChecksumError(
+          `checksum mismatch for ${ref.id}@${ref.version} (compiled plan ${field}): expected ${expected}, plan declares ${JSON.stringify(source[field])}`,
+          { details: { expected, actual: source[field] } }
+        );
+      }
+    }
+    return plan;
   }
 
   async _verifyPackage(ref, text) {
@@ -1082,15 +1160,20 @@ class ArtifactLoader {
     await this.loadVocabulary();
     const roles = await this._loadRoles(ref);
     const closure = await this._collectClosure(ref);
-    const embedded = closure.map((item) => ({
-      language: item.id,
-      grammarJson: item.roles.grammar.text,
-      classificationJson: item.roles.semantics.text,
-    }));
+    const embedded = closure.map((item) => {
+      const entry = {
+        language: item.id,
+        grammarJson: item.roles.grammar.text,
+        classificationJson: item.roles.semantics.text,
+      };
+      if (item.roles.compiled) entry.compiledPlanJson = item.roles.compiled.text;
+      return entry;
+    });
     const { Runtime } = require('./index.js');
+    const compiledPlanJson = roles.compiled ? roles.compiled.text : undefined;
     let runtime;
     try {
-      runtime = new Runtime(roles.grammar.text, roles.semantics.text, id, embedded);
+      runtime = new Runtime(roles.grammar.text, roles.semantics.text, id, embedded, compiledPlanJson);
     } catch (error) {
       const message = error && error.message ? error.message : String(error);
       throw new SemalumeError(`failed to construct runtime for language ${id} ${ref.version}: ${message}`, {
@@ -1110,6 +1193,7 @@ class ArtifactLoader {
         package: roles.package.text,
         grammar: roles.grammar.text,
         semantics: roles.semantics.text,
+        ...(roles.compiled ? { compiled: roles.compiled.text } : {}),
       },
       embedded: closure.map((item) => item.id),
       embeddedEntries: embedded,

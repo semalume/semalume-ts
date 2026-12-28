@@ -403,16 +403,26 @@ class Cst {
 }
 
 class Runtime {
-  constructor(grammarJson, classificationJson, language, embedded) {
+  constructor(grammarJson, classificationJson, language, embedded, compiledPlanJson) {
     const embeddedJson = embedded && embedded.length
-      ? JSON.stringify(embedded.map((entry) => ({
-          language: entry.language,
-          grammar_json: entry.grammarJson,
-          classification_json: entry.classificationJson,
-        })))
+      ? JSON.stringify(embedded.map((entry) => {
+          const mapped = {
+            language: entry.language,
+            grammar_json: entry.grammarJson,
+            classification_json: entry.classificationJson,
+          };
+          if (entry.compiledPlanJson) mapped.compiled_plan_json = entry.compiledPlanJson;
+          return mapped;
+        }))
       : undefined;
     this._wasm = callWasm(
-      () => new (wasmModule().Runtime)(grammarJson, classificationJson, language, embeddedJson)
+      () => new (wasmModule().Runtime)(
+        grammarJson,
+        classificationJson,
+        language,
+        embeddedJson,
+        compiledPlanJson
+      )
     );
   }
 

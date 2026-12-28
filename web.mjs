@@ -13,9 +13,9 @@ export async function init(options) {
   return semalume.init(options);
 }
 
-export async function createRuntime(grammarJson, classificationJson, language, embedded) {
+export async function createRuntime(grammarJson, classificationJson, language, embedded, compiledPlanJson) {
   await semalume.init();
-  return new semalume.Runtime(grammarJson, classificationJson, language, embedded);
+  return new semalume.Runtime(grammarJson, classificationJson, language, embedded, compiledPlanJson);
 }
 
 export default semalume;
