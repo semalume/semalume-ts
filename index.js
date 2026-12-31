@@ -555,13 +555,16 @@ class Runtime {
 
 class StreamingTokenizer {
   constructor(grammarJson, classificationJson, options = {}) {
-    this._wasm = callWasm(() => new wasmModule().StreamingTokenizer(
-      grammarJson,
-      classificationJson,
-      options.language ?? null,
-      options.entry ?? null,
-      options.uri ?? null,
-    ));
+    this._wasm = callWasm(() => {
+      const wasm = wasmModule();
+      return new wasm.StreamingTokenizer(
+        grammarJson,
+        classificationJson,
+        options.language ?? null,
+        options.entry ?? null,
+        options.uri ?? null,
+      );
+    });
   }
 
   static resumeJson(grammarJson, classificationJson, checkpointJson, language = null) {
