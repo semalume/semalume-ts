@@ -2,6 +2,13 @@
   "kind": "semalume.perf-budgets",
   "schema_version": "1.0.0",
   "wasm_bytes": 6291456,
+  "wasm_gzip_bytes": 1700000,
   "cold_wasm_compile_ms": 5000,
-  "warm_tokenize_ms": 1500
+  "first_tokenize_ms": 3000,
+  "warm_tokenize_ms": 1500,
+  "adapter_js_bytes": 131072,
+  "adapter_js_gzip_bytes": 40960,
+  "adapter_first_highlight_ms": 2500,
+  "adapter_warm_highlight_ms": 500,
+  "adapter_stream_chunk_ms": 1000
 }

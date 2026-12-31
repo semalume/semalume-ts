@@ -424,6 +424,27 @@ class Runtime {
         compiledPlanJson
       )
     );
+    // Language id the runtime tokenizes with. When the caller omits it, the
+    // engine derives it from the classification document; parse lazily so the
+    // constructor stays allocation-free for callers that never read it.
+    this._language = language || null;
+    this._classificationJson = classificationJson;
+  }
+
+  get language() {
+    if (!this._language) {
+      let derived = null;
+      try {
+        const classification = JSON.parse(this._classificationJson);
+        if (classification && typeof classification.language === 'string' && classification.language) {
+          derived = classification.language;
+        }
+      } catch (_error) {
+        derived = null;
+      }
+      this._language = derived || 'language';
+    }
+    return this._language;
   }
 
   tokenizeJson(input, entry) {
@@ -540,6 +561,10 @@ const register = require('./register.js');
 const worker = require('./worker.js');
 const editor = require('./editor.js');
 const version = require('./version.js');
+const highlighter = require('./highlighter.js');
+const streaming = require('./streaming.js');
+const markdown = require('./markdown.js');
+const prism = require('./prism.js');
 
 module.exports = {
   init,
@@ -570,4 +595,11 @@ module.exports = {
   ...worker,
   ...editor,
   ...version,
+  ...highlighter,
+  ...streaming,
+  ...markdown,
+  prismPlugin: prism.prismPlugin,
+  installPrism: prism.installPrism,
+  prismHighlight: prism.prismHighlight,
+  prismTokenForRole: prism.prismTokenForRole,
 };

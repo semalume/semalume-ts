@@ -8,6 +8,7 @@ theme/presentation backends, and formatter.
 
 ```sh
 # requires the wasm32-unknown-unknown Rust target
+npm ci
 npm run build:wasm
 npm test   # includes WASM size + startup/latency budgets (perf-budgets.json)
 ```
@@ -289,6 +290,68 @@ Adapter notes: `toCodeMirrorRanges` requires `options.input`; it converts UTF-8/
 semantic token positions to UTF-16 offsets. `formatJson` edits use UTF-8 byte offsets;
 pass the input text to convert them to CodeMirror UTF-16 offsets or Monaco 1-based
 line/column ranges.
+
+## Docs and browser adapters
+
+Drop-in adapters for Shiki, Prism, Markdown-it, remark/rehype, Astro, and
+streaming LLM fences are backed by the same highlighter core and artifacts.
+See [docs/adapters.md](docs/adapters.md) for the full migration guide and
+theme bridge notes.
+
+```js
+const {
+  createHighlighter,
+  codeToHtml,
+  codeToTokens,
+  markdownItPlugin,
+  remarkSemalume,
+  rehypeSemalume,
+  astroSemalume,
+  prismPlugin,
+  prismHighlight,
+  createFenceStream,
+  parseFences,
+  createCancellationToken,
+} = require("semalume");
+
+// Shiki-compatible surface (also `require("semalume/shiki")`):
+const html = await codeToHtml('{"a": 1}', {
+  runtime,                    // or loader / languages with compiled artifacts
+  theme,                      // compiled .smlt.json (or themeBridge converts external themes)
+  vocabulary,                 // semalume-vocabulary.json (loader supplies it)
+  lang: "json",
+});
+const { tokens, flatTokens, rootStyle } = await codeToTokens('{"a": 1}', {
+  runtime, theme, vocabulary, lang: "json",
+});
+
+// Markdown-it / remark / rehype / Astro integrations:
+//   md.use(require("semalume/markdown-it"), { runtime, theme, vocabulary })
+//   unified().use(remarkParse).use(remarkSemalume, options).use(remarkRehype)...
+//   defineConfig({ integrations: [astroSemalume({ loader, langs, themes })] })
+
+// Prism-compatible output and plugin (also `require("semalume/prism")`):
+const prismHtml = prismHighlight('{"a": 1}', "json", { runtime, theme, vocabulary });
+// prismPlugin(Prism, { runtime, theme, vocabulary }); // patched Prism.highlight
+
+// Streaming fence tokenization with cancellation:
+const stream = createFenceStream({ highlighter: highlighterInstance, token: createCancellationToken() });
+stream.push("```json\n{\"a\": ");
+stream.push("1}\n```\n");
+stream.end();
+stream.result().fences[0].tokens; // token-identical to codeToTokens of the fence code
+```
+
+`themeBridge` (a function or `{ importTheme }`) converts TextMate/VS Code/Prism
+themes produced by the themes bridge into compiled `semalume.theme` artifacts.
+`highlighter.themeCss()` exports the CSS projection for class-based styling.
+The browser/ESM entry `web.mjs` exports the same adapter functions, keeping the
+playground on the same API path.
+
+Bundle-size and startup budgets for the wasm payload and adapters live in
+`perf-budgets.json` and are enforced by `test/perf.test.cjs` in CI; the adapter
+suite (`test/adapters.test.cjs`, `test/streaming.test.cjs`) exercises Shiki/Markdown-it/remark/rehype/Astro/Prism
+pipelines and streaming fences with real runtimes and artifacts.
 
 ## Editor integration
 

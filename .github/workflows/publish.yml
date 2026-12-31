@@ -64,6 +64,12 @@ jobs:
           git clone --depth 1 https://github.com/semalume/themes.git "$WORKSPACE/themes"
           git clone --depth 1 https://github.com/semalume/semalume-ruby.git "$WORKSPACE/semalume-ruby"
 
+      - name: Install npm test dependencies
+        # Run before the version stamp: package-lock.json carries the source
+        # version and `npm ci` rejects a lock/package.json version mismatch.
+        working-directory: semalume-ts
+        run: npm ci
+
       - name: Install parsanol
         run: gem install parsanol --no-document
 
@@ -124,9 +130,11 @@ jobs:
         run: |
           perl -pi -e 's/^version = "[^"]+"/version = "$ENV{VERSION}"/' Cargo.toml
           npm pkg set version="$VERSION"
+          ruby -rjson -e 'p = "package-lock.json"; d = JSON.parse(File.read(p)); d["version"] = ENV["VERSION"]; d["packages"][""]["version"] = ENV["VERSION"]; File.write(p, JSON.pretty_generate(d) + "\n")'
           perl -pi -e 's/const RUNTIME_VERSION = \x27[^\x27]+\x27/const RUNTIME_VERSION = \x27$ENV{VERSION}\x27/' version.js
           grep -q "^version = \"${VERSION}\"" Cargo.toml
           grep -q "\"version\": \"${VERSION}\"" package.json
+          grep -q "\"version\": \"${VERSION}\"" package-lock.json
           grep -q "const RUNTIME_VERSION = '${VERSION}'" version.js
 
       - name: Install wasm-bindgen CLI
