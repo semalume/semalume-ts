@@ -32,7 +32,7 @@ jobs:
         with:
           node-version: "22"
       - name: Checkout semalume-rs sibling
-        run: git clone --depth 1 --branch v0.1.46 https://github.com/semalume/semalume-rs.git ../semalume-rs
+        run: git clone --depth 1 --branch v0.1.47 https://github.com/semalume/semalume-rs.git ../semalume-rs
       - name: Configure reproducible build environment
         run: |
           set -euo pipefail
