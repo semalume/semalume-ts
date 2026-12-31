@@ -533,10 +533,6 @@ pub struct StreamingTokenizer {
     inner: semalume::StreamingTokenizer,
 }
 
-fn json_string<E: serde::Serialize>(value: E) -> Result<String, JsValue> {
-    serde_json::to_string(&value).map_err(|error| JsValue::from_str(&error.to_string()))
-}
-
 #[wasm_bindgen]
 impl StreamingTokenizer {
     #[wasm_bindgen(constructor)]
@@ -585,13 +581,13 @@ impl StreamingTokenizer {
     #[wasm_bindgen(js_name = appendJson)]
     pub fn append_json(&mut self, chunk: &str) -> Result<String, JsValue> {
         let update = self.inner.append(chunk).map_err(js_error)?;
-        json_string(update)
+        serde_json::to_string(&update).map_err(|error| JsValue::from_str(&error.to_string()))
     }
 
     #[wasm_bindgen(js_name = replaceJson)]
     pub fn replace_json(&mut self, text: &str) -> Result<String, JsValue> {
         let update = self.inner.replace(text).map_err(js_error)?;
-        json_string(update)
+        serde_json::to_string(&update).map_err(|error| JsValue::from_str(&error.to_string()))
     }
 
     #[wasm_bindgen(js_name = replaceRangeJson)]
@@ -605,7 +601,7 @@ impl StreamingTokenizer {
             .inner
             .replace_range(start as usize, end as usize, text)
             .map_err(js_error)?;
-        json_string(update)
+        serde_json::to_string(&update).map_err(|error| JsValue::from_str(&error.to_string()))
     }
 
     #[wasm_bindgen(js_name = tokensJson)]
