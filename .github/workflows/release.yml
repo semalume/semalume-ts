@@ -22,7 +22,7 @@ jobs:
         with:
           node-version: "22"
       - name: Checkout semalume-rs sibling
-        run: git clone --depth 1 --branch v0.1.34 https://github.com/semalume/semalume-rs.git ../semalume-rs
+        run: git clone --depth 1 --branch v0.1.35 https://github.com/semalume/semalume-rs.git ../semalume-rs
       - name: Set version and build wasm package
         env:
           VERSION: ${{ inputs.version }}
