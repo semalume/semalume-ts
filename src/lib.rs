@@ -528,6 +528,137 @@ impl Runtime {
     }
 }
 
+#[wasm_bindgen]
+pub struct StreamingTokenizer {
+    inner: semalume::StreamingTokenizer,
+}
+
+fn json_string<E: serde::Serialize>(value: E) -> Result<String, JsValue> {
+    serde_json::to_string(&value).map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
+#[wasm_bindgen]
+impl StreamingTokenizer {
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        grammar_json: &str,
+        classification_json: &str,
+        language: Option<String>,
+        entry: Option<String>,
+        uri: Option<String>,
+    ) -> Result<StreamingTokenizer, JsValue> {
+        let language = language_or_default(classification_json, language);
+        let mut lexicon = Lexicon::new();
+        lexicon
+            .load_language_from_json(&language, grammar_json, classification_json)
+            .map_err(js_error)?;
+        let uri = uri.unwrap_or_else(|| format!("file:///stream.{language}"));
+        Ok(StreamingTokenizer {
+            inner: semalume::StreamingTokenizer::with_uri(
+                lexicon,
+                &language,
+                entry.as_deref(),
+                uri,
+            ),
+        })
+    }
+
+    #[wasm_bindgen(js_name = resumeJson)]
+    pub fn resume_json(
+        grammar_json: &str,
+        classification_json: &str,
+        language: Option<String>,
+        checkpoint_json: &str,
+    ) -> Result<StreamingTokenizer, JsValue> {
+        let checkpoint = semalume::StreamerCheckpoint::from_json(checkpoint_json).map_err(js_error)?;
+        let language = language.unwrap_or(checkpoint.language);
+        let mut lexicon = Lexicon::new();
+        lexicon
+            .load_language_from_json(&language, grammar_json, classification_json)
+            .map_err(js_error)?;
+        Ok(StreamingTokenizer {
+            inner: semalume::StreamingTokenizer::resume_json(lexicon, checkpoint_json)
+                .map_err(js_error)?,
+        })
+    }
+
+    #[wasm_bindgen(js_name = appendJson)]
+    pub fn append_json(&mut self, chunk: &str) -> Result<String, JsValue> {
+        let update = self.inner.append(chunk).map_err(js_error)?;
+        json_string(update)
+    }
+
+    #[wasm_bindgen(js_name = replaceJson)]
+    pub fn replace_json(&mut self, text: &str) -> Result<String, JsValue> {
+        let update = self.inner.replace(text).map_err(js_error)?;
+        json_string(update)
+    }
+
+    #[wasm_bindgen(js_name = replaceRangeJson)]
+    pub fn replace_range_json(
+        &mut self,
+        start: u32,
+        end: u32,
+        text: &str,
+    ) -> Result<String, JsValue> {
+        let update = self
+            .inner
+            .replace_range(start as usize, end as usize, text)
+            .map_err(js_error)?;
+        json_string(update)
+    }
+
+    #[wasm_bindgen(js_name = tokensJson)]
+    pub fn tokens_json(&self) -> String {
+        self.inner
+            .tokens()
+            .map(|stream| stream.canonical_json())
+            .unwrap_or_else(|| "null".to_string())
+    }
+
+    #[wasm_bindgen(js_name = semanticTokensJson)]
+    pub fn semantic_tokens_json(&self, encoding: Option<String>) -> Result<String, JsValue> {
+        let name = encoding.as_deref().unwrap_or("utf-16");
+        let encoding = PositionEncoding::parse(name).ok_or_else(|| {
+            js_error(semalume::SemalumeError::UnsupportedEncoding {
+                encoding: name.to_string(),
+            })
+        })?;
+        let data = self.inner.semantic_tokens(encoding).map_err(js_error)?;
+        Ok(serde_json::json!({
+            "kind": "semalume.stream-semantic-tokens",
+            "schema_version": "1.0.0",
+            "encoding": encoding.name(),
+            "data": data,
+        })
+        .to_string())
+    }
+
+    #[wasm_bindgen(js_name = stateJson)]
+    pub fn state_json(&self) -> String {
+        self.inner.state_value().to_string()
+    }
+
+    #[wasm_bindgen(js_name = checkpointJson)]
+    pub fn checkpoint_json(&self) -> Result<String, JsValue> {
+        self.inner.checkpoint().to_json().map_err(js_error)
+    }
+
+    pub fn cancel(&mut self) {
+        self.inner.cancel();
+    }
+
+    #[wasm_bindgen(js_name = resetCancellation)]
+    pub fn reset_cancellation(&mut self) {
+        self.inner.reset_cancellation();
+    }
+
+    #[wasm_bindgen(js_name = isCancelled)]
+    pub fn is_cancelled(&self) -> bool {
+        self.inner.is_cancelled()
+    }
+}
+
 #[wasm_bindgen(js_name = renderCss)]
 pub fn render_css(
     theme_json: &str,

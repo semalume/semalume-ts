@@ -553,6 +553,108 @@ class Runtime {
   }
 }
 
+class StreamingTokenizer {
+  constructor(grammarJson, classificationJson, options = {}) {
+    this._wasm = callWasm(() => new wasmModule().StreamingTokenizer(
+      grammarJson,
+      classificationJson,
+      options.language ?? null,
+      options.entry ?? null,
+      options.uri ?? null,
+    ));
+  }
+
+  static resumeJson(grammarJson, classificationJson, checkpointJson, language = null) {
+    const raw = callWasm(() => wasmModule().StreamingTokenizer.resumeJson(
+      grammarJson,
+      classificationJson,
+      language,
+      checkpointJson,
+    ));
+    const instance = Object.create(StreamingTokenizer.prototype);
+    instance._wasm = raw;
+    return instance;
+  }
+
+  static resume(grammarJson, classificationJson, checkpoint, language = null) {
+    return StreamingTokenizer.resumeJson(
+      grammarJson,
+      classificationJson,
+      typeof checkpoint === 'string' ? checkpoint : JSON.stringify(checkpoint),
+      language,
+    );
+  }
+
+  appendJson(chunk) {
+    return callWasm(() => this._wasm.appendJson(chunk));
+  }
+
+  append(chunk) {
+    return JSON.parse(this.appendJson(chunk));
+  }
+
+  replaceJson(text) {
+    return callWasm(() => this._wasm.replaceJson(text));
+  }
+
+  replace(text) {
+    return JSON.parse(this.replaceJson(text));
+  }
+
+  replaceRangeJson(start, end, text) {
+    return callWasm(() => this._wasm.replaceRangeJson(start, end, text));
+  }
+
+  replaceRange(start, end, text) {
+    return JSON.parse(this.replaceRangeJson(start, end, text));
+  }
+
+  tokensJson() {
+    return callWasm(() => this._wasm.tokensJson());
+  }
+
+  tokens() {
+    const raw = this.tokensJson();
+    return raw === 'null' ? null : new TokenStream(JSON.parse(raw));
+  }
+
+  semanticTokensJson(encoding = 'utf-16') {
+    return callWasm(() => this._wasm.semanticTokensJson(encoding));
+  }
+
+  semanticTokens(encoding = 'utf-16') {
+    return new SemanticTokens(JSON.parse(this.semanticTokensJson(encoding)));
+  }
+
+  stateJson() {
+    return callWasm(() => this._wasm.stateJson());
+  }
+
+  state() {
+    return JSON.parse(this.stateJson());
+  }
+
+  checkpointJson() {
+    return callWasm(() => this._wasm.checkpointJson());
+  }
+
+  checkpoint() {
+    return JSON.parse(this.checkpointJson());
+  }
+
+  cancel() {
+    callWasm(() => this._wasm.cancel());
+  }
+
+  resetCancellation() {
+    callWasm(() => this._wasm.resetCancellation());
+  }
+
+  isCancelled() {
+    return callWasm(() => this._wasm.isCancelled());
+  }
+}
+
 const canonical = require('./canonical.js');
 const cache = require('./cache.js');
 const bundle = require('./bundle.js');
@@ -569,6 +671,7 @@ const prism = require('./prism.js');
 module.exports = {
   init,
   Runtime,
+  StreamingTokenizer,
   Token,
   TokenStream,
   StreamDiagnostic,

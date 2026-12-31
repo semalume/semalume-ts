@@ -878,6 +878,52 @@ export class CancelledError extends SemalumeError {
   constructor(message?: string, options?: { reason?: unknown; details?: Record<string, unknown> });
   reason: unknown;
 }
+export interface StreamUpdate {
+  kind: 'semalume.stream-update';
+  schema_version: string;
+  uri: string;
+  version: number;
+  byte_length: number;
+  update: string;
+  token_count: number;
+  diagnostic_count: number;
+}
+export interface StreamerCheckpoint {
+  kind: 'semalume.stream-checkpoint';
+  schema_version: string;
+  language: string;
+  entry?: string | null;
+  uri: string;
+  version: number;
+  text: string;
+}
+export interface StreamingTokenizerOptions {
+  language?: string;
+  entry?: string;
+  uri?: string;
+}
+export class StreamingTokenizer {
+  constructor(grammarJson: string, classificationJson: string, options?: StreamingTokenizerOptions);
+  static resumeJson(grammarJson: string, classificationJson: string, checkpointJson: string, language?: string | null): StreamingTokenizer;
+  static resume(grammarJson: string, classificationJson: string, checkpoint: StreamerCheckpoint | string, language?: string | null): StreamingTokenizer;
+  appendJson(chunk: string): string;
+  append(chunk: string): StreamUpdate;
+  replaceJson(text: string): string;
+  replace(text: string): StreamUpdate;
+  replaceRangeJson(start: number, end: number, text: string): string;
+  replaceRange(start: number, end: number, text: string): StreamUpdate;
+  tokensJson(): string;
+  tokens(): TokenStream | null;
+  semanticTokensJson(encoding?: string): string;
+  semanticTokens(encoding?: string): SemanticTokens;
+  stateJson(): string;
+  state(): Record<string, unknown>;
+  checkpointJson(): string;
+  checkpoint(): StreamerCheckpoint;
+  cancel(): void;
+  resetCancellation(): void;
+  isCancelled(): boolean;
+}
 export interface FenceSnapshot {
   index: number;
   info: string;
