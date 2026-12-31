@@ -1,4 +1,9 @@
 name: release
+# Reproducible where possible: Rust 1.100.1 is pinned, the wasm build
+# disables incremental compilation, normalizes paths with
+# --remap-path-prefix, and sets SOURCE_DATE_EPOCH=0. The npm tarball itself is
+# produced by `npm pack` and is not yet verified bit-reproducible; see
+# semalume/.github/PROVENANCE.md.
 on:
   workflow_dispatch:
     inputs:
@@ -10,19 +15,34 @@ permissions:
   contents: write
   id-token: write
   attestations: write
+env:
+  SOURCE_DATE_EPOCH: "0"
+  CARGO_INCREMENTAL: "0"
+  RUST_TOOLCHAIN: "1.100.1"
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # pinned toolchain
         with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
           targets: wasm32-unknown-unknown
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
       - name: Checkout semalume-rs sibling
         run: git clone --depth 1 --branch v0.1.41 https://github.com/semalume/semalume-rs.git ../semalume-rs
+      - name: Configure reproducible build environment
+        run: |
+          set -euo pipefail
+          cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+          flags="--remap-path-prefix=$(dirname "${GITHUB_WORKSPACE}")=/work --remap-path-prefix=${RUNNER_TEMP}=/tmp --remap-path-prefix=${cargo_home}=/cargo"
+          {
+            echo "RUSTFLAGS=${flags}"
+            echo "CARGO_INCREMENTAL=0"
+            echo "SOURCE_DATE_EPOCH=0"
+          } >> "$GITHUB_ENV"
       - name: Set version and build wasm package
         env:
           VERSION: ${{ inputs.version }}
@@ -50,12 +70,19 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
         run: |
-          sha256sum "semalume-${VERSION}.tgz" > SHA256SUMS
+          sha256sum -- "semalume-${VERSION}.tgz" > SHA256SUMS
           cat SHA256SUMS
       - name: Attest npm package tarball
         uses: actions/attest-build-provenance@96b4a1ef7235a096b17240c259729fdd70c83d45 # v2
         with:
-          subject-path: semalume-*.tgz
+          subject-path: |
+            semalume-*.tgz
+            SHA256SUMS
+      - name: Attest the SBOM
+        if: ${{ hashFiles('semalume-ts.spdx.json') != '' }}
+        uses: actions/attest-build-provenance@96b4a1ef7235a096b17240c259729fdd70c83d45 # v2
+        with:
+          subject-path: semalume-ts.spdx.json
       - name: Tag the release with stamped version files
         env:
           VERSION: ${{ inputs.version }}

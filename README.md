@@ -362,3 +362,29 @@ diagnostics, formatting with the register-loaded formatting model, HTML theme re
 with the register-loaded theme, `setLanguage` by register key, and cache reuse across
 editor sessions sharing one storage. Run it with `npm test` or
 `node test/integration.test.cjs`.
+
+## Release verification and provenance
+
+Every GitHub release publishes the npm tarball, `SHA256SUMS`, and an SPDX
+SBOM when the dependency graph is available; the release workflow attests each
+of them with GitHub artifact attestations (Sigstore bundle, SLSA build
+provenance predicate `https://slsa.dev/provenance/v1`). The npm package itself
+is published with `npm publish --provenance`. Verify a download or the
+registry entry before installing:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+gh attestation verify semalume-<version>.tgz --repo semalume/semalume-ts
+gh attestation verify SHA256SUMS --repo semalume/semalume-ts
+
+npm view semalume@<version> dist.integrity
+npm view semalume@<version> dist.attestations
+npm audit signatures
+```
+
+The wasm payload is built with Rust 1.100.1 pinned, `SOURCE_DATE_EPOCH=0`,
+`CARGO_INCREMENTAL=0`, and path remapping, from the pinned `semalume-rs`
+`v0.1.41` sibling tag. The npm tarball produced by `npm pack` is not yet
+verified bit-reproducible. See `semalume/.github/PROVENANCE.md` for the
+organization policy, the release provenance gate, and the documented
+limitations.

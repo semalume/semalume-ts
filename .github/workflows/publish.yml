@@ -34,13 +34,17 @@ jobs:
       WORKSPACE: ${{ github.workspace }}
       INPUT_VERSION: ${{ inputs.version }}
       RELEASE_TAG: ${{ github.event.release.tag_name }}
+      SOURCE_DATE_EPOCH: "0"
+      CARGO_INCREMENTAL: "0"
+      RUST_TOOLCHAIN: "1.100.1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           path: semalume-ts
 
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # pinned toolchain
         with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
           targets: wasm32-unknown-unknown
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -141,10 +145,20 @@ jobs:
         # Must match the wasm-bindgen crate version pinned in Cargo.lock.
         run: cargo install wasm-bindgen-cli --version 0.2.130
 
+      - name: Configure reproducible build environment
+        run: |
+          set -euo pipefail
+          cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+          flags="--remap-path-prefix=$(dirname "${WORKSPACE}")=/work --remap-path-prefix=${RUNNER_TEMP}=/tmp --remap-path-prefix=${cargo_home}=/cargo"
+          {
+            echo "RUSTFLAGS=${flags}"
+            echo "CARGO_INCREMENTAL=0"
+            echo "SOURCE_DATE_EPOCH=0"
+          } >> "$GITHUB_ENV"
+
       - name: Build wasm package
         working-directory: semalume-ts
         run: npm run build:wasm
-
       - name: Test
         working-directory: semalume-ts
         run: npm test
