@@ -203,6 +203,8 @@ export interface ExplainResult {
 }
 export class Runtime {
   constructor(grammarJson: string, classificationJson: string, language?: string, embedded?: EmbeddedLanguage[], compiledPlanJson?: string);
+  /** Language id the runtime tokenizes with (derived from classification when omitted). */
+  readonly language: string;
   tokenizeJson(input: string, entry?: string): string;
   semanticStreamJson(input: string, entry?: string): string;
   tokenize(input: string, entry?: string): TokenStream;
@@ -697,3 +699,242 @@ export function createLanguagePicker(
   source: BundleManifest | BundleLoader | ArtifactRef[] | { entries?: ArtifactRef[]; languages?: Array<Record<string, unknown>>; manifest?: { entries: ArtifactRef[] } },
   options?: { metadata?: Record<string, { title?: string; aliases?: string[] }>; aliases?: Record<string, string> }
 ): LanguagePicker;
+
+// Highlighter core and Shiki-style adapters
+export interface ThemedToken {
+  content: string;
+  /** Global UTF-16 code-unit offset in the input code. */
+  offset: number;
+  color?: string;
+  bgColor?: string;
+  /** Shiki font style bitmask: 1 italic, 2 bold, 4 underline, 8 strikethrough. */
+  fontStyle: number;
+  htmlStyle: Record<string, string>;
+  role: string;
+  modifiers: string[];
+  language?: string;
+  classes: string[];
+  className: string;
+}
+export interface CodeToTokensResult {
+  lang: string;
+  language: string;
+  plaintext: boolean;
+  tokens: ThemedToken[][];
+  flatTokens: ThemedToken[];
+  fg?: string;
+  bg?: string;
+  themeName?: string;
+  themeId?: string;
+  themeClassName?: string;
+  rootStyle: string;
+  theme: Record<string, unknown> | null;
+  diagnostics?: Array<{ code: string; severity: string; message: string }>;
+}
+export interface LanguageSpec {
+  grammarJson: string;
+  classificationJson: string;
+  language?: string;
+  aliases?: string[];
+  embedded?: Array<Record<string, unknown>>;
+  compiledPlanJson?: string;
+}
+export interface ThemeBridge {
+  (input: unknown, context: { name?: string; highlighter: SemalumeHighlighter }): unknown;
+}
+export interface ThemeBridgeObject {
+  importTheme(input: unknown, context: { name?: string; highlighter: SemalumeHighlighter }): unknown;
+  convertTheme?(input: unknown, context: { name?: string; highlighter: SemalumeHighlighter }): unknown;
+}
+export interface HighlightOptions {
+  lang?: string;
+  language?: string;
+  theme?: string | Record<string, unknown> | null | false;
+  vocabulary?: string | Record<string, unknown>;
+  profile?: string | Record<string, unknown>;
+  entry?: string;
+  rootStyle?: false | string;
+  tabindex?: string | number | false | null;
+  codeClass?: string;
+  includeClasses?: boolean;
+  highlighter?: SemalumeHighlighter;
+  [key: string]: unknown;
+}
+export interface HighlighterOptions {
+  runtime?: Runtime;
+  runtimes?: Record<string, Runtime | Record<string, unknown> | LanguageSpec>;
+  languages?: Record<string, Runtime | Record<string, unknown> | LanguageSpec>;
+  grammarJson?: string;
+  classificationJson?: string;
+  language?: string;
+  lang?: string;
+  loader?: unknown;
+  theme?: string | Record<string, unknown>;
+  themes?: Array<string | Record<string, unknown>> | Record<string, string | Record<string, unknown>>;
+  vocabulary?: string | Record<string, unknown>;
+  profile?: string | Record<string, unknown>;
+  aliases?: Record<string, string>;
+  themeBridge?: ThemeBridge | ThemeBridgeObject;
+  langs?: string | Array<string | Record<string, unknown>> | Record<string, unknown>;
+  defaultLanguage?: string;
+}
+export class SemalumeHighlighter {
+  constructor(options?: HighlighterOptions);
+  registerLanguage(target: string, source: Runtime | Record<string, unknown> | LanguageSpec, options?: { aliases?: string[] }): { id: string; language: string; runtime: Runtime; aliases: string[] };
+  resolveLanguage(token: string): { id: string; language: string; plaintext: boolean; runtime: Runtime | null; entry: unknown } | null;
+  hasLanguage(token: string): boolean;
+  getLoadedLanguages(): string[];
+  loadLanguage(input: string | string[] | Record<string, unknown>): Promise<string | null | SemalumeHighlighter>;
+  registerTheme(name: string, source: string | Record<string, unknown>): Record<string, unknown>;
+  loadTheme(input: string | string[] | Record<string, unknown>): Promise<Record<string, unknown> | null>;
+  setTheme(name: string): Record<string, unknown>;
+  getTheme(name?: string): Record<string, unknown> | null;
+  getLoadedThemes(): string[];
+  codeToTokensSync(code: string, options?: HighlightOptions): CodeToTokensResult;
+  codeToTokens(code: string, options?: HighlightOptions): Promise<CodeToTokensResult>;
+  codeToTokensBase(code: string, options?: HighlightOptions): Promise<ThemedToken[][]>;
+  codeToHtmlSync(code: string, options?: HighlightOptions): string;
+  codeToHtml(code: string, options?: HighlightOptions): Promise<string>;
+  themeCss(themeOption?: string | Record<string, unknown>, options?: { vocabulary?: string | Record<string, unknown>; profile?: string | Record<string, unknown> }): string;
+  dispose(): void;
+}
+export function createHighlighter(options?: HighlighterOptions): Promise<SemalumeHighlighter>;
+export function getHighlighter(options?: HighlighterOptions): Promise<SemalumeHighlighter>;
+export function createHighlighterCore(options?: HighlighterOptions): Promise<SemalumeHighlighter>;
+export function codeToHtml(code: string, options?: HighlightOptions & HighlighterOptions): Promise<string>;
+export function codeToHtmlSync(code: string, options?: HighlightOptions & HighlighterOptions): string;
+export function codeToTokens(code: string, options?: HighlightOptions & HighlighterOptions): Promise<CodeToTokensResult>;
+export function codeToTokensSync(code: string, options?: HighlightOptions & HighlighterOptions): CodeToTokensResult;
+export function codeToTokensBase(code: string, options?: HighlightOptions & HighlighterOptions): Promise<ThemedToken[][]>;
+export function renderTokensHtml(result: CodeToTokensResult, options?: HighlightOptions): string;
+export function flattenTokenLines(lines: ThemedToken[][]): ThemedToken[];
+export function flattenTokens(lines: ThemedToken[][]): ThemedToken[];
+
+// Markdown / docs pipeline adapters
+export interface MarkdownLike {
+  options: Record<string, unknown> & { highlight?: (code: string, lang: string, attrs?: string) => unknown };
+  semalume?: { highlighter: SemalumeHighlighter; highlight: (code: string, lang?: string, attrs?: string) => string | undefined };
+  use(...args: unknown[]): unknown;
+}
+export interface PluginOptions extends HighlighterOptions {
+  highlighter?: SemalumeHighlighter;
+  defaultLanguage?: string;
+  onError?: (error: unknown, context: unknown) => unknown;
+  onUnknown?: 'ignore' | 'throw';
+  rootStyle?: false | string;
+  tabindex?: string | number | false | null;
+  includeClasses?: boolean;
+  skipHighlighted?: boolean;
+  mode?: 'remark' | 'rehype' | 'both';
+}
+export function markdownItPlugin(md: MarkdownLike, options?: PluginOptions): MarkdownLike;
+export function markdownItSemalume(md: MarkdownLike, options?: PluginOptions): MarkdownLike;
+export function remarkSemalume(options?: PluginOptions): (tree: unknown, file?: unknown) => unknown;
+export function rehypeSemalume(options?: PluginOptions): (tree: unknown, file?: unknown) => unknown;
+export interface AstroIntegration {
+  name: string;
+  hooks: {
+    'astro:config:setup': (context: { updateConfig: (config: Record<string, unknown>) => void }) => Promise<Record<string, unknown>>;
+  };
+}
+export function astroSemalume(options?: PluginOptions): AstroIntegration;
+export function resultToHast(result: CodeToTokensResult, options?: { codeClass?: string; rootStyle?: false | string; tabindex?: string | number | false | null; includeClasses?: boolean }): Record<string, unknown>;
+export function tokensToHast(result: CodeToTokensResult, options?: { codeClass?: string; rootStyle?: false | string; tabindex?: string | number | false | null; includeClasses?: boolean }): Record<string, unknown>;
+
+// Prism adapter
+export interface PrismLike {
+  highlight(code: string, grammar: unknown, language?: string): string;
+  languages: Record<string, unknown>;
+}
+export interface PrismPluginHandle {
+  Prism: PrismLike;
+  highlighter: SemalumeHighlighter;
+  highlight(code: string, language: string): string;
+  uninstall(): void;
+}
+export function prismPlugin(Prism: PrismLike, options?: PluginOptions & { languages?: string[] }): PrismPluginHandle;
+export function installPrism(Prism: PrismLike, options?: PluginOptions & { languages?: string[] }): PrismPluginHandle;
+export function prismHighlight(code: string, language: string, options?: HighlightOptions & HighlighterOptions): string;
+export function prismTokenForRole(role: string): string | null;
+
+// Streaming / incremental fence tokenization and cancellation
+export interface CancellationSource {
+  cancelled: boolean;
+  onCancel(listener: (reason?: unknown) => void): () => void;
+  cancel(reason?: unknown): boolean;
+}
+export class CancellationToken implements CancellationSource {
+  constructor();
+  readonly cancelled: boolean;
+  readonly isCancelled: boolean;
+  readonly reason: unknown;
+  cancel(reason?: unknown): boolean;
+  onCancel(listener: (reason?: unknown) => void): () => void;
+  throwIfCancelled(): void;
+  static from(source?: CancellationToken | AbortSignal | null): CancellationToken | null;
+}
+export function createCancellationToken(): CancellationToken;
+export class CancelledError extends SemalumeError {
+  constructor(message?: string, options?: { reason?: unknown; details?: Record<string, unknown> });
+  reason: unknown;
+}
+export interface FenceSnapshot {
+  index: number;
+  info: string;
+  infoLanguage: string;
+  meta: string;
+  language: string | null;
+  languageResolved: boolean;
+  plaintext: boolean;
+  unresolvedLanguage?: string;
+  delimiter: { char: '`' | '~'; length: number };
+  startOffset: number;
+  contentStartOffset: number;
+  code: string;
+  tokens: ThemedToken[];
+  lines: ThemedToken[][];
+  html: string;
+  complete: boolean;
+  closed: boolean;
+  unterminated: boolean;
+}
+export type FenceEvent = FenceSnapshot & { type: 'fence-open' | 'fence-update' | 'fence-close' } | { type: 'text'; text: string };
+export interface FenceStreamOptions extends HighlighterOptions {
+  highlighter?: SemalumeHighlighter;
+  defaultLanguage?: string;
+  token?: CancellationSource;
+  cancellationToken?: CancellationSource;
+  signal?: AbortSignal;
+  onEvent?: (event: FenceEvent) => void;
+  recordEvents?: boolean;
+}
+export interface FenceStreamResult {
+  text: string;
+  fences: FenceSnapshot[];
+  cancelled: boolean;
+  ended: boolean;
+  cancelReason: unknown;
+}
+export class FenceStream {
+  constructor(options?: FenceStreamOptions);
+  readonly token: CancellationToken;
+  readonly cancelled: boolean;
+  readonly isCancelled: boolean;
+  readonly cancelReason: unknown;
+  readonly state: string;
+  readonly pendingInfo: string;
+  readonly pendingOpener: string;
+  events: FenceEvent[];
+  fences: FenceSnapshot[];
+  text: string;
+  push(chunk: string): FenceEvent[];
+  end(): FenceEvent[];
+  cancel(reason?: unknown): boolean;
+  result(): FenceStreamResult;
+  dispose(): void;
+}
+export const StreamingFenceTokenizer: typeof FenceStream;
+export function createFenceStream(options?: FenceStreamOptions): FenceStream;
+export function createStreamingFenceTokenizer(options?: FenceStreamOptions): FenceStream;
+export function parseFences(markdown: string, options?: FenceStreamOptions): FenceStreamResult;
+export function consumeFenceStream(source: string | Iterable<string> | AsyncIterable<string>, options?: FenceStreamOptions): Promise<FenceStreamResult>;

@@ -30,6 +30,7 @@ jobs:
           ruby -e 's = File.read("Cargo.toml").sub(/^version = "[^"]+"/, "version = \"#{ENV["VERSION"]}\""); File.write("Cargo.toml", s)'
           perl -0777 -pi -e 's/(name = "semalume-ts"\nversion = ")[^"]+"/$1$ENV{VERSION}"/' Cargo.lock
           ruby -rjson -e 'p = "package.json"; d = JSON.parse(File.read(p)); d["version"] = ENV["VERSION"]; File.write(p, JSON.pretty_generate(d) + "\n")'
+          ruby -rjson -e 'p = "package-lock.json"; d = JSON.parse(File.read(p)); d["version"] = ENV["VERSION"]; d["packages"][""]["version"] = ENV["VERSION"]; File.write(p, JSON.pretty_generate(d) + "\n")'
           ruby -e 's = File.read("version.js").sub(/RUNTIME_VERSION = \x27[^\x27]+\x27/, "RUNTIME_VERSION = \x27#{ENV["VERSION"]}\x27"); File.write("version.js", s)'
           cargo install wasm-bindgen-cli --version 0.2.130 || true
           npm run build:wasm
@@ -62,9 +63,10 @@ jobs:
           set -euo pipefail
           grep -q "^version = \"${VERSION}\"" Cargo.toml
           grep -q "\"version\": \"${VERSION}\"" package.json
+          grep -q "\"version\": \"${VERSION}\"" package-lock.json
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Cargo.toml Cargo.lock package.json version.js
+          git add Cargo.toml Cargo.lock package.json package-lock.json version.js
           git commit -m "Release v${VERSION}"
           git tag "v${VERSION}"
           git push origin "refs/tags/v${VERSION}"

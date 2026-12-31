@@ -37,6 +37,90 @@ async function main() {
   if (viaWrapper.tokenize('{"a": 1}').tokens.length !== 6) throw new Error('web.mjs createRuntime');
   if ((await web.default.init()) !== web.default) throw new Error('web.mjs init idempotence');
 
+  // Adapter path over the web wasm target (same API the browser playground uses).
+  for (const name of [
+    'codeToHtml',
+    'codeToTokens',
+    'createHighlighter',
+    'createFenceStream',
+    'parseFences',
+    'prismHighlight',
+    'markdownItPlugin',
+    'remarkSemalume',
+    'rehypeSemalume',
+    'astroSemalume',
+    'createCancellationToken',
+  ]) {
+    if (typeof web[name] !== 'function') throw new Error(`web.mjs missing adapter export ${name}`);
+  }
+  const highlighter = new web.SemalumeHighlighter({
+    runtime: new semalume.Runtime(grammar, classification),
+    theme,
+    vocabulary,
+  });
+  const adapterInput = '{"a": [1, true]}';
+  const adapterTokens = highlighter.codeToTokensSync(adapterInput, { lang: 'json' });
+  if (adapterTokens.lang !== 'json' || adapterTokens.flatTokens.length !== 11) {
+    throw new Error('web adapter token count');
+  }
+  if (!adapterTokens.flatTokens.some((token) => token.role === 'keyword.constant' && token.color)) {
+    throw new Error('web adapter token roles');
+  }
+  const adapterHtml = highlighter.codeToHtmlSync(adapterInput, { lang: 'json' });
+  if (!adapterHtml.startsWith('<pre class="shiki sl-theme-')) throw new Error('web adapter html');
+  const asyncHtml = await web.codeToHtml(adapterInput, {
+    runtime: new semalume.Runtime(grammar, classification),
+    theme,
+    vocabulary,
+    lang: 'json',
+  });
+  if (asyncHtml !== adapterHtml) throw new Error('web adapter async/sync parity');
+
+  const fenceMark = String.fromCharCode(96, 96, 96);
+  const markdown = fenceMark + 'json\n{"a": 1}\n' + fenceMark + '\n';
+  const fenceStream = web.createFenceStream({ highlighter });
+  for (let index = 0; index < markdown.length; index += 4) {
+    fenceStream.push(markdown.slice(index, index + 4));
+  }
+  fenceStream.end();
+  const fence = fenceStream.result().fences[0];
+  if (!fence || fence.code !== '{"a": 1}\n' || fence.language !== 'json') {
+    throw new Error('web adapter streaming fence');
+  }
+  const fenceFull = highlighter.codeToTokensSync(fence.code, { lang: 'json' });
+  if (JSON.stringify(fence.lines) !== JSON.stringify(fenceFull.tokens)) {
+    throw new Error('web adapter streaming token parity');
+  }
+  if (fence.html !== highlighter.codeToHtmlSync(fence.code, { lang: 'json' })) {
+    throw new Error('web adapter streaming html parity');
+  }
+  const cancelToken = web.createCancellationToken();
+  let cancelStream;
+  let cancelUpdates = 0;
+  cancelStream = web.createFenceStream({
+    highlighter,
+    token: cancelToken,
+    onEvent(event) {
+      if (event.type === 'fence-update') {
+        cancelUpdates += 1;
+        cancelStream.cancel('web stop');
+      }
+    },
+  });
+  cancelStream.push(fenceMark + 'json\n{"a": ');
+  cancelStream.push('1}\n');
+  if (!cancelStream.cancelled || cancelUpdates !== 1 || cancelStream.push('more').length !== 0) {
+    throw new Error('web adapter cancellation');
+  }
+  const cancelledFull = highlighter.codeToTokensSync(cancelStream.result().fences[0].code, { lang: 'json' });
+  if (JSON.stringify(cancelStream.result().fences[0].lines) !== JSON.stringify(cancelledFull.tokens)) {
+    throw new Error('web adapter cancelled snapshot parity');
+  }
+  const prismHtml = web.prismHighlight(adapterInput, 'json', { highlighter });
+  if (!prismHtml.includes('<span class="token boolean">true</span>')) {
+    throw new Error('web adapter prism');
+  }
+
   console.log('web wasm loading: all passed');
 }
 
