@@ -65,8 +65,8 @@ const { codeToHtml, codeToTokens, createHighlighter } = require("semalume/shiki"
 | `lang: "js"`, `"ts"`, `"py"` | Loaded language ids, package aliases from the loader, configured `aliases`, and common built-in aliases (`js` → `javascript`, `ts` → `typescript`, `py` → `python`, `rb` → `ruby`, `md` → `markdown`, ...) |
 | `lang: "text"` / `"plaintext"` | Plaintext lines, no styling spans |
 | `theme: "none"` | Unstyled, class-less output with line structure |
-| `transformers` | Not supported; use the remark/rehype plugins or post-process `codeToTokens` output |
-| `themes: { light, dark }` (multi-theme CSS variables) | Not supported; render twice with two themes or use `themeCss()` per theme |
+| `transformers` | Supported (`preprocess`, `tokens`, `span`, `line`, `code`, `pre`, `root`, `postprocess`, `enforce` ordering, and `this.addClassToHast`) |
+| `themes: { light, dark }` (multi-theme CSS variables) | Supported (`defaultColor`, `colorsRendering`, `cssVariablePrefix`); emits `shiki-themes` classes and `--shiki-<name>` / `--shiki-<name>-bg` variables |
 
 Synchronous variants `codeToHtmlSync` / `codeToTokensSync` are exported for
 synchronous pipelines (Markdown-it). They require languages and themes to be
@@ -105,6 +105,43 @@ Notes:
 For an existing TextMate/VS Code theme, convert it with the themes repository
 importers (or the bidirectional bridge from themes#27) and pass the compiled
 theme artifact, or wire a `themeBridge` hook.
+
+### Transformers and dual-theme output
+
+Shiki transformer hooks run against HAST-shaped nodes:
+
+```js
+const html = await highlighter.codeToHtml(code, {
+  lang: "javascript",
+  theme: "base16.dark",
+  transformers: [
+    {
+      name: "line-numbers",
+      line(node, line) {
+        node.properties["data-line"] = String(line);
+      },
+    },
+    {
+      name: "wrap",
+      enforce: "post",
+      postprocess(output) {
+        return `<!-- highlighted -->${output}`;
+      },
+    },
+  ],
+});
+
+const dual = await highlighter.codeToHtml(code, {
+  lang: "javascript",
+  themes: { light: "base16.light", dark: "base16.dark" },
+});
+```
+
+Supported hooks are `preprocess`, `tokens`, `span`, `line`, `code`, `pre`,
+`root`, and `postprocess`, with `enforce: "pre" | "post"` ordering and
+`this.addClassToHast()`. Dual-theme output emits `shiki-themes` classes and
+`--shiki-<name>` / `--shiki-<name>-bg` CSS variables; pass `defaultColor: false`
+for variables only or `defaultColor: "light-dark()"` for native `light-dark()`.
 
 ## Prism migration
 
@@ -380,8 +417,7 @@ runners; budgets include headroom for slower runners.
 
 ## Adapter limitations
 
-- No Shiki `transformers` hook, multi-theme CSS-variable output, or
-  `output: "ansi"`/ANSI language mode (use `Runtime.renderAnsi` directly for
+- No `output: "ansi"`/ANSI language mode (use `Runtime.renderAnsi` directly for
   ANSI).
 - Markdown-it's `highlight` hook is synchronous; asynchronous loaders must be
   preloaded through `createHighlighter()`.
