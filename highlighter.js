@@ -355,6 +355,299 @@ function flattenTokenLines(lines) {
   return flat;
 }
 
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function normalizeTransformers(value) {
+  if (value === undefined || value === null) return [];
+  const list = Array.isArray(value) ? value : [value];
+  return list.filter((transformer) => transformer && typeof transformer === 'object');
+}
+
+function orderedTransformers(value) {
+  return normalizeTransformers(value)
+    .map((transformer, index) => ({
+      transformer,
+      index,
+      rank: transformer.enforce === 'pre' ? 0 : transformer.enforce === 'post' ? 2 : 1,
+    }))
+    .sort((left, right) => left.rank - right.rank || left.index - right.index)
+    .map((entry) => entry.transformer);
+}
+
+function transformersFor(highlighter, options) {
+  return orderedTransformers(options && options.transformers);
+}
+
+function addClassToHast(node, className) {
+  if (!node || !className) return node;
+  node.properties ||= {};
+  if (typeof node.properties.class === 'string') {
+    node.properties.class = node.properties.class.split(/\s+/).filter(Boolean);
+  }
+  if (!Array.isArray(node.properties.class)) node.properties.class = [];
+  const targets = Array.isArray(className) ? className : String(className).split(/\s+/);
+  for (const target of targets) {
+    if (target && !node.properties.class.includes(target)) node.properties.class.push(target);
+  }
+  return node;
+}
+
+function makeElementNode(tagName, properties = {}, children = []) {
+  return { type: 'element', tagName, properties, children };
+}
+
+function makeTextNode(value) {
+  return { type: 'text', value: String(value) };
+}
+
+const VOID_HTML_ELEMENTS = new Set([
+  'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta',
+  'param', 'source', 'track', 'wbr',
+]);
+
+function serializeHastNode(node) {
+  if (node === undefined || node === null) return '';
+  if (typeof node === 'string') return escapeHtmlText(node);
+  if (Array.isArray(node)) return node.map(serializeHastNode).join('');
+  if (node.type === 'text') return escapeHtmlText(node.value === undefined ? '' : String(node.value));
+  if (node.type === 'root') return (node.children || []).map(serializeHastNode).join('');
+  if (node.type !== 'element' || !node.tagName) return '';
+  let out = `<${node.tagName}`;
+  const properties = node.properties || {};
+  for (const rawKey of Object.keys(properties)) {
+    const value = properties[rawKey];
+    if (value === undefined || value === null || value === false) continue;
+    let attrName = rawKey;
+    if (rawKey === 'className' || rawKey === 'class') attrName = 'class';
+    else if (rawKey === 'tabIndex' || rawKey === 'tabindex') attrName = 'tabindex';
+    if (Array.isArray(value)) {
+      out += ` ${attrName}="${escapeHtmlAttr(value.map((item) => String(item)).join(' '))}"`;
+    } else if (value === true) {
+      out += ` ${attrName}`;
+    } else {
+      out += ` ${attrName}="${escapeHtmlAttr(String(value))}"`;
+    }
+  }
+  out += '>';
+  if (VOID_HTML_ELEMENTS.has(node.tagName)) return out;
+  out += (node.children || []).map(serializeHastNode).join('');
+  out += `</${node.tagName}>`;
+  return out;
+}
+
+function createTransformerContext({ state, options, highlighter }) {
+  const contextOptions = options || {};
+  const context = {
+    meta: isPlainObject(contextOptions.meta) ? contextOptions.meta : {},
+    options: contextOptions,
+    addClassToHast,
+    codeToTokens: (code, callOptions = {}) => {
+      if (!highlighter) throw new Error('codeToTokens is unavailable in this transformer context');
+      return highlighter.codeToTokensSync(code, { ...contextOptions, ...callOptions, transformers: [] });
+    },
+    codeToHast: (code, callOptions = {}) => {
+      if (!highlighter) throw new Error('codeToHast is unavailable in this transformer context');
+      const merged = { ...contextOptions, ...callOptions, transformers: [] };
+      const result = highlighter.codeToTokensSync(code, merged);
+      return buildTokensHast(result, merged, null, { source: result._source }).root;
+    },
+    get source() { return state.source; },
+    get tokens() { return state.tokens; },
+    get root() { return state.root; },
+    get pre() { return state.pre; },
+    get code() { return state.code; },
+    get lines() { return state.lines; },
+    get structure() { return contextOptions.structure || 'classic'; },
+  };
+  return context;
+}
+
+function buildTokensHast(result, options = {}, highlighter = null, extras = {}) {
+  const opts = options || {};
+  const transformers = transformersFor(highlighter, opts);
+  const classes = ['shiki'];
+  if (result.themeClassName) classes.push(result.themeClassName);
+  let rootStyle = result.rootStyle || '';
+  if (opts.rootStyle === false) rootStyle = '';
+  else if (typeof opts.rootStyle === 'string') rootStyle = opts.rootStyle;
+  const preProperties = { class: classes.join(' ') };
+  if (rootStyle) preProperties.style = rootStyle;
+  if (opts.tabindex !== false && opts.tabindex !== null) {
+    preProperties.tabindex = opts.tabindex === undefined ? '0' : String(opts.tabindex);
+  }
+  const preNode = makeElementNode('pre', preProperties, []);
+  const codeNode = makeElementNode(
+    'code',
+    opts.codeClass ? { class: String(opts.codeClass) } : {},
+    []
+  );
+  const tokens = result.tokens || [];
+  const source = extras.source !== undefined
+    ? extras.source
+    : result._source !== undefined
+      ? result._source
+      : tokens.map((line) => line.map((token) => token.content).join('')).join('\n');
+  const state = {
+    source,
+    tokens,
+    root: null,
+    pre: preNode,
+    code: codeNode,
+    lines: [],
+  };
+  const contextOptions = {
+    ...opts,
+    lang: result.lang,
+    themeName: result.themeName,
+    fg: result.fg,
+    bg: result.bg,
+    rootStyle: result.rootStyle,
+  };
+  const context = createTransformerContext({ state, options: contextOptions, highlighter });
+  const includeClasses = opts.includeClasses !== false;
+  const codeChildren = codeNode.children;
+  for (let lineIndex = 0; lineIndex < tokens.length; lineIndex += 1) {
+    if (lineIndex > 0) codeChildren.push(makeTextNode('\n'));
+    const lineTokens = tokens[lineIndex] || [];
+    const lineNode = makeElementNode('span', { class: 'line' }, []);
+    let column = 0;
+    for (const token of lineTokens) {
+      if (!token || token.content.length === 0) continue;
+      const tokenProperties = {};
+      if (includeClasses && token.classes && token.classes.length > 0) {
+        tokenProperties.class = token.classes.join(' ');
+      }
+      const styleString = styleStringFromHtmlStyle(token.htmlStyle);
+      if (styleString) tokenProperties.style = styleString;
+      let tokenNode = makeElementNode('span', tokenProperties, [makeTextNode(token.content)]);
+      for (const transformer of transformers) {
+        if (typeof transformer.span !== 'function') continue;
+        const replacement = transformer.span.call(
+          context, tokenNode, lineIndex + 1, column, lineNode, token
+        );
+        if (replacement) tokenNode = replacement;
+      }
+      lineNode.children.push(tokenNode);
+      column += token.content.length;
+    }
+    let finalLine = lineNode;
+    for (const transformer of transformers) {
+      if (typeof transformer.line !== 'function') continue;
+      const replacement = transformer.line.call(context, finalLine, lineIndex + 1);
+      if (replacement) finalLine = replacement;
+    }
+    state.lines.push(finalLine);
+    codeChildren.push(finalLine);
+  }
+  for (const transformer of transformers) {
+    if (typeof transformer.code !== 'function') continue;
+    const replacement = transformer.code.call(context, state.code);
+    if (replacement) state.code = replacement;
+  }
+  state.pre.children.push(state.code);
+  for (const transformer of transformers) {
+    if (typeof transformer.pre !== 'function') continue;
+    const replacement = transformer.pre.call(context, state.pre);
+    if (replacement) state.pre = replacement;
+  }
+  state.root = { type: 'root', children: [state.pre] };
+  let finalRoot = state.root;
+  for (const transformer of transformers) {
+    if (typeof transformer.root !== 'function') continue;
+    const replacement = transformer.root.call(context, finalRoot);
+    if (replacement) finalRoot = replacement;
+  }
+  return { root: finalRoot, context, transformers };
+}
+
+function multiThemeClassName(entries) {
+  return `shiki-themes ${entries.map(([, record]) => record.name).join(' ')}`;
+}
+
+function multiThemeRootColor(entries, property, options) {
+  const defaultColor = options.defaultColor === undefined ? 'light' : options.defaultColor;
+  const prefix = options.cssVariablePrefix === undefined ? '--shiki-' : options.cssVariablePrefix;
+  const colorsRendering = options.colorsRendering === undefined ? 'css-vars' : options.colorsRendering;
+  const values = entries.map(([color, record], index) => {
+    const raw = property === 'bg' ? record.bg : record.fg;
+    const value = raw || 'inherit';
+    const cssVar = `${prefix}${color}${property === 'bg' ? '-bg' : ''}:${value}`;
+    if (index === 0 && defaultColor) {
+      if (defaultColor === 'light-dark()' && entries.length > 1) {
+        const lightIndex = entries.findIndex(([key]) => key === 'light');
+        const darkIndex = entries.findIndex(([key]) => key === 'dark');
+        if (lightIndex === -1 || darkIndex === -1) {
+          throw new ValidationError(
+            'defaultColor "light-dark()" requires both light and dark themes in themes'
+          );
+        }
+        const lightValue = (property === 'bg' ? entries[lightIndex][1].bg : entries[lightIndex][1].fg) || 'inherit';
+        const darkValue = (property === 'bg' ? entries[darkIndex][1].bg : entries[darkIndex][1].fg) || 'inherit';
+        return `light-dark(${lightValue}, ${darkValue});${cssVar}`;
+      }
+      return value;
+    }
+    if (colorsRendering === 'css-vars') return cssVar;
+    return null;
+  });
+  return values.filter(Boolean).join(';');
+}
+
+function mergeMultiThemeStyles(themeStyles, colors, options) {
+  const defaultColor = options.defaultColor === undefined ? 'light' : options.defaultColor;
+  const prefix = options.cssVariablePrefix === undefined ? '--shiki-' : options.cssVariablePrefix;
+  const colorsRendering = options.colorsRendering === undefined ? 'css-vars' : options.colorsRendering;
+  const styleKeys = [];
+  for (const style of themeStyles) {
+    for (const key of Object.keys(style || {})) {
+      if (!styleKeys.includes(key)) styleKeys.push(key);
+    }
+  }
+  const merged = {};
+  if (styleKeys.length === 0) return merged;
+  const isLightDark = defaultColor === 'light-dark()' && colors.length > 1;
+  let lightIndex = -1;
+  let darkIndex = -1;
+  if (isLightDark) {
+    lightIndex = colors.indexOf('light');
+    darkIndex = colors.indexOf('dark');
+    if (lightIndex === -1 || darkIndex === -1) {
+      throw new ValidationError(
+        'defaultColor "light-dark()" requires both light and dark themes in themes'
+      );
+    }
+  }
+  for (let index = 0; index < colors.length; index += 1) {
+    const current = themeStyles[index] || {};
+    const variablePrefix = `${prefix}${colors[index]}`;
+    for (const key of styleKeys) {
+      const value = current[key] || 'inherit';
+      if (index === 0 && defaultColor && (key === 'color' || key === 'background-color')) {
+        if (isLightDark) {
+          const lightValue = (themeStyles[lightIndex] || {})[key] || 'inherit';
+          const darkValue = (themeStyles[darkIndex] || {})[key] || 'inherit';
+          merged[key] = `light-dark(${lightValue}, ${darkValue})`;
+          if (colorsRendering === 'css-vars') {
+            merged[key === 'color' ? variablePrefix : `${variablePrefix}-bg`] = value;
+          }
+        } else {
+          merged[key] = value;
+        }
+      } else if (colorsRendering === 'css-vars') {
+        const variableKey = key === 'color'
+          ? variablePrefix
+          : key === 'background-color'
+            ? `${variablePrefix}-bg`
+            : `${variablePrefix}-${key}`;
+        merged[variableKey] = value;
+      }
+    }
+  }
+  return merged;
+}
+
 function utf8SliceSpans(code, tokens) {
   const encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
   const bytes = encoder ? encoder.encode(code) : Buffer.from(code, 'utf8');
@@ -1074,41 +1367,83 @@ class SemalumeHighlighter {
     return this._resolveThemeOptionSync(themeValue);
   }
 
+  _isMultiThemeOptions(opts) {
+    return Boolean(
+      opts &&
+        opts.themes !== undefined &&
+        opts.theme === undefined &&
+        opts._themeRecord === undefined &&
+        opts._themeRecords === undefined &&
+        isPlainObject(opts.themes) &&
+        !this._looksLikeThemeValue(opts.themes)
+    );
+  }
+
+  _resolveThemesSync(opts) {
+    if (opts._themeRecords !== undefined) return { themeRecords: opts._themeRecords };
+    if (opts._themeRecord !== undefined) return { themeRecord: opts._themeRecord };
+    if (this._isMultiThemeOptions(opts)) {
+      const entries = Object.entries(opts.themes);
+      if (entries.length === 0) throw new ValidationError('themes must contain at least one theme');
+      const records = {};
+      for (const [color, value] of entries) records[color] = this._resolveThemeOptionSync(value);
+      return { themeRecords: records };
+    }
+    return {
+      themeRecord: this._prepareThemeSync(
+        Object.prototype.hasOwnProperty.call(opts, 'theme') ? opts.theme : undefined
+      ),
+    };
+  }
+
   async _prepareOptionsAsync(options) {
     const opts = { ...(options || {}) };
     const langToken = opts.lang !== undefined ? opts.lang : opts.language;
     const resolved = await this._ensureLanguageReady(langToken === undefined ? 'text' : langToken);
     opts.lang = resolved.id;
-    if (opts._themeRecord === undefined) {
-      const hasTheme = Object.prototype.hasOwnProperty.call(opts, 'theme');
-      opts._themeRecord = await this._resolveThemeOptionAsync(hasTheme ? opts.theme : undefined);
+    if (opts._themeRecord === undefined && opts._themeRecords === undefined) {
+      if (this._isMultiThemeOptions(opts)) {
+        const entries = Object.entries(opts.themes);
+        if (entries.length === 0) throw new ValidationError('themes must contain at least one theme');
+        const records = {};
+        for (const [color, value] of entries) records[color] = await this._resolveThemeOptionAsync(value);
+        opts._themeRecords = records;
+      } else {
+        const hasTheme = Object.prototype.hasOwnProperty.call(opts, 'theme');
+        opts._themeRecord = await this._resolveThemeOptionAsync(hasTheme ? opts.theme : undefined);
+      }
     }
     return opts;
   }
 
-  codeToTokensSync(code, options = {}) {
-    this._assertLive();
-    if (typeof code !== 'string') throw new TypeError('code must be a string');
-    const opts = options || {};
-    const langToken = opts.lang !== undefined ? opts.lang : opts.language;
-    const effectiveToken = langToken === undefined ? 'text' : langToken;
-    const resolved = this.resolveLanguage(effectiveToken);
-    if (!resolved) {
-      throw new NotFoundError(
-        `language ${JSON.stringify(effectiveToken)} is not loaded; loaded languages: ` +
-          `${this.getLoadedLanguages().join(', ') || 'none'}`
+  _spansForTheme(code, resolved, themeRecord, vocabularyText, profileText, entry) {
+    const runtime = resolved.runtime;
+    let spans;
+    let diagnostics;
+    if (themeRecord && vocabularyText) {
+      const presentation = JSON.parse(
+        runtime.presentJson(code, themeRecord.text, vocabularyText, profileText, entry)
       );
+      spans = (presentation.spans || []).map((span) => ({
+        content: span.text,
+        role: span.role,
+        modifiers: span.modifiers || [],
+        language: span.language,
+        style: span.style || null,
+      }));
+    } else {
+      const stream = runtime.tokenize(code, entry);
+      diagnostics = (stream.diagnostics || []).map((diagnostic) => ({
+        code: diagnostic.code,
+        severity: diagnostic.severity,
+        message: diagnostic.message,
+      }));
+      spans = utf8SliceSpans(code, stream.tokens);
     }
-    const themeRecord =
-      opts._themeRecord !== undefined
-        ? opts._themeRecord
-        : this._prepareThemeSync(
-            Object.prototype.hasOwnProperty.call(opts, 'theme') ? opts.theme : undefined
-          );
-    const vocabularyText =
-      opts.vocabulary !== undefined ? normalizeVocabulary(opts.vocabulary) : this._vocabularyText;
-    const profileText = opts.profile !== undefined ? normalizeProfile(opts.profile) : this._profileText;
-    const entry = opts.entry;
+    return { spans, diagnostics };
+  }
+
+  _tokensForSingleTheme(code, resolved, opts, themeRecord, vocabularyText, profileText, entry) {
     const themeName = themeRecord ? themeRecord.name : undefined;
     const themeId = themeRecord ? themeRecord.id : undefined;
     const themeClassName = themeRecord ? themeRecord.themeClassName : undefined;
@@ -1134,29 +1469,9 @@ class SemalumeHighlighter {
       };
     }
 
-    const runtime = resolved.runtime;
-    let spans;
-    let diagnostics;
-    if (themeRecord && vocabularyText) {
-      const presentation = JSON.parse(
-        runtime.presentJson(code, themeRecord.text, vocabularyText, profileText, entry)
-      );
-      spans = (presentation.spans || []).map((span) => ({
-        content: span.text,
-        role: span.role,
-        modifiers: span.modifiers || [],
-        language: span.language,
-        style: span.style || null,
-      }));
-    } else {
-      const stream = runtime.tokenize(code, entry);
-      diagnostics = (stream.diagnostics || []).map((diagnostic) => ({
-        code: diagnostic.code,
-        severity: diagnostic.severity,
-        message: diagnostic.message,
-      }));
-      spans = utf8SliceSpans(code, stream.tokens);
-    }
+    const { spans, diagnostics } = this._spansForTheme(
+      code, resolved, themeRecord, vocabularyText, profileText, entry
+    );
     const classPrefix =
       (themeRecord &&
         themeRecord.parsed &&
@@ -1187,6 +1502,181 @@ class SemalumeHighlighter {
     return result;
   }
 
+  _tokensForMultiTheme(code, resolved, opts, themeRecords, vocabularyText, profileText, entry) {
+    const entries = Object.entries(themeRecords || {});
+    if (entries.length === 0) throw new ValidationError('themes must contain at least one theme');
+    for (const [color, record] of entries) {
+      if (!record) throw new ValidationError(`theme ${JSON.stringify(color)} resolved to none`);
+    }
+    const colors = entries.map(([color]) => color);
+    const defaultColor = opts.defaultColor === undefined ? 'light' : opts.defaultColor;
+    if (
+      defaultColor &&
+      defaultColor !== 'light-dark()' &&
+      !Object.prototype.hasOwnProperty.call(themeRecords, defaultColor)
+    ) {
+      throw new ValidationError(
+        `defaultColor ${JSON.stringify(defaultColor)} is not present in themes`
+      );
+    }
+    if (
+      opts.colorsRendering !== undefined &&
+      opts.colorsRendering !== 'css-vars' &&
+      opts.colorsRendering !== 'none'
+    ) {
+      throw new ValidationError('colorsRendering must be "css-vars" or "none"');
+    }
+
+    const fg = multiThemeRootColor(entries, 'fg', opts);
+    const bg = multiThemeRootColor(entries, 'bg', opts);
+    const rootStyle = defaultColor ? `background-color:${bg};color:${fg}` : [fg, bg].join(';');
+    const themeName = multiThemeClassName(entries);
+    const parsedThemes = Object.fromEntries(entries.map(([color, record]) => [color, record.parsed]));
+
+    if (resolved.plaintext) {
+      const lines = splitPlaintextLines(code);
+      return {
+        lang: 'text',
+        language: 'text',
+        plaintext: true,
+        tokens: lines,
+        flatTokens: flattenTokenLines(lines),
+        fg,
+        bg,
+        themeName,
+        themeId: undefined,
+        themeClassName: themeName,
+        rootStyle,
+        theme: null,
+        themes: parsedThemes,
+      };
+    }
+
+    const perTheme = entries.map(([color, record]) => {
+      const { spans, diagnostics } = this._spansForTheme(
+        code, resolved, record, vocabularyText, profileText, entry
+      );
+      const classPrefix =
+        (record.parsed &&
+          record.parsed.media &&
+          record.parsed.media.html &&
+          record.parsed.media.html.class_prefix) ||
+        'sl-';
+      const lines = spansToLines(spans, code, {
+        rootBg: record.bg,
+        classPrefix,
+        includeClasses: true,
+      });
+      return { color, record, lines, diagnostics };
+    });
+    const baseLines = perTheme[0].lines;
+    const mergedLines = baseLines.map((baseLine, lineIndex) => baseLine.map((token, tokenIndex) => {
+      const themeStyles = perTheme.map(({ lines }) => {
+        const line = lines[lineIndex];
+        const other = line ? line[tokenIndex] : undefined;
+        if (!other || other.content !== token.content || other.offset !== token.offset) {
+          throw new ValidationError('multi-theme token streams disagree across themes');
+        }
+        return other.htmlStyle || {};
+      });
+      return { ...token, htmlStyle: mergeMultiThemeStyles(themeStyles, colors, opts) };
+    }));
+    const result = {
+      lang: resolved.id,
+      language: resolved.id,
+      plaintext: false,
+      tokens: mergedLines,
+      flatTokens: flattenTokenLines(mergedLines),
+      fg,
+      bg,
+      themeName,
+      themeId: undefined,
+      themeClassName: themeName,
+      rootStyle,
+      theme: null,
+      themes: parsedThemes,
+    };
+    if (perTheme[0].diagnostics !== undefined) result.diagnostics = perTheme[0].diagnostics;
+    return result;
+  }
+
+  codeToTokensSync(code, options = {}) {
+    this._assertLive();
+    if (typeof code !== 'string') throw new TypeError('code must be a string');
+    const opts = { ...(options || {}) };
+    const langToken = opts.lang !== undefined ? opts.lang : opts.language;
+    const effectiveToken = langToken === undefined ? 'text' : langToken;
+    const resolved = this.resolveLanguage(effectiveToken);
+    if (!resolved) {
+      throw new NotFoundError(
+        `language ${JSON.stringify(effectiveToken)} is not loaded; loaded languages: ` +
+          `${this.getLoadedLanguages().join(', ') || 'none'}`
+      );
+    }
+    const { themeRecord, themeRecords } = this._resolveThemesSync(opts);
+    const vocabularyText =
+      opts.vocabulary !== undefined ? normalizeVocabulary(opts.vocabulary) : this._vocabularyText;
+    const profileText = opts.profile !== undefined ? normalizeProfile(opts.profile) : this._profileText;
+    const entry = opts.entry;
+    const transformers = transformersFor(this, opts);
+    let inputCode = code;
+    const transformerOptions = { ...opts, lang: resolved.id };
+    if (transformers.length > 0) {
+      const state = { source: inputCode, tokens: [], root: null, pre: null, code: null, lines: [] };
+      const context = createTransformerContext({
+        state, options: transformerOptions, highlighter: this,
+      });
+      for (const transformer of transformers) {
+        if (typeof transformer.preprocess !== 'function') continue;
+        const transformed = transformer.preprocess.call(context, inputCode, transformerOptions);
+        if (typeof transformed === 'string') inputCode = transformed;
+      }
+      state.source = inputCode;
+    }
+    let result;
+    if (themeRecords !== undefined) {
+      result = this._tokensForMultiTheme(
+        inputCode, resolved, opts, themeRecords, vocabularyText, profileText, entry
+      );
+    } else {
+      result = this._tokensForSingleTheme(
+        inputCode, resolved, opts, themeRecord, vocabularyText, profileText, entry
+      );
+    }
+    Object.defineProperty(result, '_source', {
+      value: inputCode,
+      enumerable: false,
+      configurable: true,
+    });
+    if (transformers.length > 0) {
+      let tokens = result.tokens;
+      const state = { source: inputCode, tokens, root: null, pre: null, code: null, lines: [] };
+      const transformerContextOptions = {
+        ...transformerOptions,
+        themeName: result.themeName,
+        fg: result.fg,
+        bg: result.bg,
+        rootStyle: result.rootStyle,
+      };
+      const context = createTransformerContext({
+        state, options: transformerContextOptions, highlighter: this,
+      });
+      for (const transformer of transformers) {
+        if (typeof transformer.tokens !== 'function') continue;
+        const transformed = transformer.tokens.call(
+          context, tokens, transformerContextOptions
+        );
+        if (Array.isArray(transformed)) {
+          tokens = transformed;
+          state.tokens = tokens;
+        }
+      }
+      result.tokens = tokens;
+      result.flatTokens = flattenTokenLines(tokens);
+    }
+    return result;
+  }
+
   async codeToTokens(code, options = {}) {
     this._assertLive();
     const opts = await this._prepareOptionsAsync(options);
@@ -1200,14 +1690,14 @@ class SemalumeHighlighter {
 
   codeToHtmlSync(code, options = {}) {
     const result = this.codeToTokensSync(code, options);
-    return renderTokensHtml(result, options);
+    return renderResultHtml(this, result, options);
   }
 
   async codeToHtml(code, options = {}) {
     this._assertLive();
     const opts = await this._prepareOptionsAsync(options);
     const result = this.codeToTokensSync(code, opts);
-    return renderTokensHtml(result, opts);
+    return renderResultHtml(this, result, opts);
   }
 
   themeCss(themeOption, options = {}) {
@@ -1243,7 +1733,7 @@ function renderTokenSpan(token, includeClasses) {
   return `<span${attrs}>${escapeHtmlText(content)}</span>`;
 }
 
-function renderTokensHtml(result, options = {}) {
+function renderTokensHtmlLegacy(result, options = {}) {
   if (!result || !Array.isArray(result.tokens)) {
     throw new TypeError('renderTokensHtml expects a codeToTokens result');
   }
@@ -1266,6 +1756,37 @@ function renderTokensHtml(result, options = {}) {
     .map((line) => `<span class="line">${line.map((token) => renderTokenSpan(token, includeClasses)).join('')}</span>`)
     .join('\n');
   return `<pre${preAttrs}><code${codeAttrs}>${linesHtml}</code></pre>`;
+}
+
+function renderTokensHtmlDetailed(result, options = {}, highlighter = null) {
+  if (!result || !Array.isArray(result.tokens)) {
+    throw new TypeError('renderTokensHtml expects a codeToTokens result');
+  }
+  const opts = options || {};
+  const transformers = transformersFor(highlighter, opts);
+  if (transformers.length === 0) {
+    return { html: renderTokensHtmlLegacy(result, opts), context: null, transformers };
+  }
+  const built = buildTokensHast(result, opts, highlighter, {});
+  return { html: serializeHastNode(built.root), context: built.context, transformers: built.transformers };
+}
+
+function renderResultHtml(highlighter, result, options = {}) {
+  const opts = options || {};
+  const rendered = renderTokensHtmlDetailed(result, opts, highlighter);
+  let html = rendered.html;
+  if (rendered.context) {
+    for (const transformer of rendered.transformers) {
+      if (typeof transformer.postprocess !== 'function') continue;
+      const transformed = transformer.postprocess.call(rendered.context, html, opts);
+      if (typeof transformed === 'string') html = transformed;
+    }
+  }
+  return html;
+}
+
+function renderTokensHtml(result, options = {}) {
+  return renderTokensHtmlDetailed(result, options, null).html;
 }
 
 function createHighlighterFromOptions(options) {

@@ -35,6 +35,7 @@ const fixture = require('./fixture.cjs');
 const root = path.resolve(__dirname, '../..');
 const read = (relativePath) => fs.readFileSync(path.join(root, relativePath), 'utf8');
 const THEME = read('build/artifacts/themes/base16.dark.smlt.json');
+const LIGHT_THEME = read('build/artifacts/themes/base16.light.smlt.json');
 const VOCABULARY = read('grammars/vocabulary/semalume-vocabulary.json');
 
 function loadBase() {
@@ -625,6 +626,141 @@ function testPrism() {
   plugin.uninstall(); // idempotent
 }
 
+function testTransformers() {
+  const highlighter = makeHighlighter();
+  const events = [];
+  const html = highlighter.codeToHtmlSync('{"a": [1, true]}\n{"b": 2}', {
+    lang: 'json',
+    transformers: [
+      {
+        name: 'postprocess',
+        enforce: 'post',
+        postprocess(output) {
+          events.push('postprocess');
+          return `<!--wrapped-->${output}`;
+        },
+      },
+      {
+        name: 'preprocess',
+        enforce: 'pre',
+        preprocess(code) {
+          events.push('preprocess');
+          return `${code}\n{"c": 3}`;
+        },
+      },
+      {
+        name: 'tokens',
+        tokens(lines) {
+          events.push('tokens');
+          const target = lines[0].find((token) => token.content === 'true');
+          if (target) target.htmlStyle = { ...target.htmlStyle, 'font-weight': '700' };
+          return lines;
+        },
+      },
+      {
+        name: 'span',
+        span(node, line, col, lineElement, token) {
+          events.push('span');
+          node.properties['data-role'] = token.role;
+          node.properties['data-line'] = String(line);
+          node.properties['data-col'] = String(col);
+        },
+      },
+      {
+        name: 'line',
+        line(node, line) {
+          node.properties.class = 'line custom';
+          node.properties['data-line'] = String(line);
+        },
+      },
+      {
+        name: 'code',
+        code(node) {
+          node.properties['data-code'] = 'yes';
+        },
+      },
+      {
+        name: 'pre',
+        pre(node) {
+          node.properties['data-pre'] = 'yes';
+        },
+      },
+    ],
+  });
+  assert.ok(html.startsWith('<!--wrapped--><pre class="shiki sl-theme-base16-dark"'));
+  assert.ok(html.includes('data-pre="yes"'));
+  assert.ok(html.includes('data-code="yes"'));
+  assert.equal((html.match(/class="line custom" data-line="\d+"/g) || []).length, 3);
+  assert.ok(html.includes('data-line="3"'));
+  assert.ok(html.includes('data-role="keyword.constant"'));
+  assert.ok(html.includes('font-weight:700'));
+  assert.equal(events[0], 'preprocess');
+  assert.ok(events.includes('tokens'));
+  assert.ok(events.includes('span'));
+  assert.equal(events[events.length - 1], 'postprocess');
+
+  // Async API accepts the same transformers, and HAST class helpers work.
+  return highlighter.codeToHtml('{"a": 1}', {
+    lang: 'json',
+    transformers: [
+      {
+        name: 'class',
+        pre(node) {
+          this.addClassToHast(node, 'custom-pre');
+        },
+      },
+    ],
+  }).then((asyncHtml) => {
+    assert.ok(asyncHtml.includes('class="shiki sl-theme-base16-dark custom-pre"'));
+  });
+}
+
+async function testMultiThemeSupport() {
+  const highlighter = makeHighlighter();
+  highlighter.registerTheme('base16.light', LIGHT_THEME);
+  const themes = { light: 'base16.light', dark: 'base16.dark' };
+  const input = '{"a": [1, true]}';
+  const result = highlighter.codeToTokensSync(input, { lang: 'json', themes });
+  assert.ok(result.themeName.startsWith('shiki-themes '));
+  assert.ok(result.themeName.includes('base16.light'));
+  assert.ok(result.themeName.includes('base16.dark'));
+  const trueToken = result.flatTokens.find((token) => token.content === 'true');
+  assert.ok(trueToken);
+  assert.ok(trueToken.htmlStyle.color);
+  assert.ok(trueToken.htmlStyle['--shiki-dark'] !== undefined);
+  assert.equal(trueToken.htmlStyle['--shiki-light'], undefined);
+
+  const html = highlighter.codeToHtmlSync(input, { lang: 'json', themes });
+  assert.ok(html.startsWith('<pre class="shiki shiki-themes base16.light base16.dark"'));
+  assert.ok(html.includes('--shiki-dark:'));
+  assert.ok(html.includes('--shiki-dark-bg:'));
+  const asyncHtml = await highlighter.codeToHtml(input, { lang: 'json', themes });
+  assert.ok(asyncHtml.startsWith('<pre class="shiki shiki-themes base16.light base16.dark"'));
+
+  const noDefault = highlighter.codeToTokensSync(input, {
+    lang: 'json',
+    themes,
+    defaultColor: false,
+  });
+  const noDefaultToken = noDefault.flatTokens.find((token) => token.content === 'true');
+  assert.ok(noDefaultToken.htmlStyle['--shiki-light'] !== undefined);
+  assert.ok(noDefaultToken.htmlStyle['--shiki-dark'] !== undefined);
+  assert.equal(noDefaultToken.htmlStyle.color, undefined);
+
+  const lightDark = highlighter.codeToTokensSync(input, {
+    lang: 'json',
+    themes,
+    defaultColor: 'light-dark()',
+  });
+  const lightDarkToken = lightDark.flatTokens.find((token) => token.content === 'true');
+  assert.ok(String(lightDarkToken.htmlStyle.color || '').startsWith('light-dark('));
+
+  assert.throws(
+    () => highlighter.codeToHtmlSync(input, { lang: 'json', themes: {} }),
+    /themes/
+  );
+}
+
 function testHighlighterLifecycle() {
   const highlighter = makeHighlighter();
   assert.equal(highlighter.getTheme('base16.dark').id, 'base16.dark');
@@ -647,6 +783,8 @@ async function main() {
   testMarkdownIt();
   await testRemarkRehypeAstro();
   testPrism();
+  await testTransformers();
+  await testMultiThemeSupport();
   testHighlighterLifecycle();
   console.log('ts adapters ok');
 }

@@ -729,7 +729,50 @@ export interface CodeToTokensResult {
   themeClassName?: string;
   rootStyle: string;
   theme: Record<string, unknown> | null;
+  themes?: Record<string, Record<string, unknown>>;
   diagnostics?: Array<{ code: string; severity: string; message: string }>;
+}
+export interface HASTElement {
+  type: 'element';
+  tagName: string;
+  properties: Record<string, unknown>;
+  children: HASTNode[];
+  data?: Record<string, unknown>;
+}
+export interface HASTText {
+  type: 'text';
+  value: string;
+}
+export interface HASTRoot {
+  type: 'root';
+  children: HASTNode[];
+}
+export type HASTNode = HASTElement | HASTText;
+export interface ShikiTransformerContext {
+  meta?: Record<string, unknown>;
+  options: HighlightOptions;
+  readonly source?: string;
+  readonly tokens?: ThemedToken[][];
+  readonly root?: HASTRoot | null;
+  readonly pre?: HASTElement | null;
+  readonly code?: HASTElement | null;
+  readonly lines?: HASTElement[];
+  readonly structure?: string;
+  addClassToHast(node: HASTElement, className: string | string[]): HASTElement;
+  codeToHast(code: string, options?: HighlightOptions): HASTRoot;
+  codeToTokens(code: string, options?: HighlightOptions): CodeToTokensResult;
+}
+export interface ShikiTransformer {
+  name?: string;
+  enforce?: 'pre' | 'post';
+  preprocess?(this: ShikiTransformerContext, code: string, options: HighlightOptions): string | void;
+  tokens?(this: ShikiTransformerContext, tokens: ThemedToken[][], options?: HighlightOptions): ThemedToken[][] | void;
+  span?(this: ShikiTransformerContext, hast: HASTElement, line: number, col: number, lineElement: HASTElement, token: ThemedToken): HASTElement | void;
+  line?(this: ShikiTransformerContext, hast: HASTElement, line: number): HASTElement | void;
+  code?(this: ShikiTransformerContext, hast: HASTElement): HASTElement | void;
+  pre?(this: ShikiTransformerContext, hast: HASTElement): HASTElement | void;
+  root?(this: ShikiTransformerContext, hast: HASTRoot): HASTRoot | void;
+  postprocess?(this: ShikiTransformerContext, html: string, options: HighlightOptions): string | void;
 }
 export interface LanguageSpec {
   grammarJson: string;
@@ -750,6 +793,12 @@ export interface HighlightOptions {
   lang?: string;
   language?: string;
   theme?: string | Record<string, unknown> | null | false;
+  themes?: Record<string, string | Record<string, unknown>>;
+  defaultColor?: string | false;
+  colorsRendering?: 'css-vars' | 'none';
+  cssVariablePrefix?: string;
+  transformers?: ShikiTransformer | ShikiTransformer[];
+  meta?: Record<string, unknown>;
   vocabulary?: string | Record<string, unknown>;
   profile?: string | Record<string, unknown>;
   entry?: string;
